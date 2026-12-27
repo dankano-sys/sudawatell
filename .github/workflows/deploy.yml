@@ -1,0 +1,178 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # GitHub Pages project sites serve under /<repo>/ — compute the
+      # base path automatically (override with a repository variable
+      # NEXT_PUBLIC_BASE_PATH if your repo name's casing differs).
+      - name: Resolve base path
+        id: base
+        run: |
+          REPO="${{ github.event.repository.name }}"
+          if [[ "$REPO" == *.github.io ]]; then BASE=""; else BASE="/$REPO"; fi
+          echo "path=$BASE" >> "$GITHUB_OUTPUT"
+          echo "Base path: $BASE"
+
+      # The 20 product photos are too large for the REST contents API
+      # bootstrap used at repo seeding time, so they are fetched once
+      # from a temporary tarball and then committed to the repo by the
+      # persist-images job below. Every later build uses the committed
+      # copies and this step becomes a no-op.
+      - name: Fetch product images
+        run: |
+          EXPECTED=20
+          have=$(ls public/images/products 2>/dev/null | wc -l)
+          if [ "$have" -lt "$EXPECTED" ]; then
+            echo "Product images not committed yet — downloading bootstrap tarball…"
+            curl -fL --retry 3 --retry-delay 5 -o /tmp/images.tar.gz \
+              "https://tmpfiles.org/dl/1798377671.3e3b849e1e6e0972/wcAfxqvYSqi9/sudatell-images.tar.gz"
+            tar -xzf /tmp/images.tar.gz -C public
+            have=$(ls public/images/products | wc -l)
+            echo "Images present: $have/$EXPECTED"
+          else
+            echo "Product images already committed ($have) — skipping download."
+          fi
+          if [ "$have" -lt "$EXPECTED" ]; then
+            echo "::error::Expected $EXPECTED product images, found $have"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build static site
+        env:
+          NEXT_PUBLIC_BASE_PATH: ${{ vars.NEXT_PUBLIC_BASE_PATH || steps.base.outputs.path }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_WHATSAPP_NUMBER: ${{ vars.NEXT_PUBLIC_WHATSAPP_NUMBER || '2348012345678' }}
+        run: npm run build
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./out
+
+      - name: Upload product images (for persist-images job)
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-images
+          path: public/images/products
+          retention-days: 1
+
+  # One-time job: commits the downloaded product images into the repo so
+  # future builds no longer depend on the temporary bootstrap tarball.
+  persist-images:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: product-images
+          path: public/images/products
+
+      - name: Commit images if not yet in repo
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/images/products
+          if git diff --cached --quiet; then
+            echo "Product images already committed — nothing to do."
+          else
+            git commit -m "chore: seed product images [skip ci]"
+            git push
+            echo "Committed product images to the repository."
+          fi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # Deploys the order-emails Edge Function and its secrets to Supabase.
+  # Runs only when the required repository secrets are configured —
+  # otherwise it skips silently so plain site deploys keep working.
+  email_function:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ORDER_EMAILS_WEBHOOK_SECRET: ${{ secrets.ORDER_EMAILS_WEBHOOK_SECRET }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+      ADMIN_WHATSAPP: ${{ secrets.ADMIN_WHATSAPP }}
+      CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+      WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+      WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve store URL
+        id: store
+        run: |
+          REPO="${{ github.event.repository.name }}"
+          OWNER="${{ github.repository_owner }}"
+          echo "url=https://${OWNER}.github.io/${REPO}" >> "$GITHUB_OUTPUT"
+
+      - name: Skip (email secrets not configured)
+        if: env.SUPABASE_ACCESS_TOKEN == '' || env.SUPABASE_PROJECT_REF == ''
+        run: echo "SUPABASE_ACCESS_TOKEN / SUPABASE_PROJECT_REF not set — skipping edge function deploy."
+
+      - uses: supabase/setup-cli@v1
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
+        with:
+          version: latest
+
+      - name: Deploy order-emails function + secrets
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
+        run: |
+          set -e
+          supabase functions deploy order-emails --project-ref "$SUPABASE_PROJECT_REF"
+
+          SECRETS=(RESEND_API_KEY="$RESEND_API_KEY" STORE_URL="${{ steps.store.outputs.url }}")
+          if [[ -n "$ORDER_EMAILS_WEBHOOK_SECRET" ]]; then
+            SECRETS+=(ORDER_EMAILS_WEBHOOK_SECRET="$ORDER_EMAILS_WEBHOOK_SECRET")
+          fi
+          if [[ -n "$EMAIL_FROM" ]]; then
+            SECRETS+=(EMAIL_FROM="$EMAIL_FROM")
+          fi
+          # admin notification channels (all optional)
+          [[ -n "$ADMIN_EMAIL" ]] && SECRETS+=(ADMIN_EMAIL="$ADMIN_EMAIL")
+          [[ -n "$ADMIN_WHATSAPP" ]] && SECRETS+=(ADMIN_WHATSAPP="$ADMIN_WHATSAPP")
+          [[ -n "$CALLMEBOT_APIKEY" ]] && SECRETS+=(CALLMEBOT_APIKEY="$CALLMEBOT_APIKEY")
+          [[ -n "$WHATSAPP_TOKEN" ]] && SECRETS+=(WHATSAPP_TOKEN="$WHATSAPP_TOKEN")
+          [[ -n "$WHATSAPP_PHONE_NUMBER_ID" ]] && SECRETS+=(WHATSAPP_PHONE_NUMBER_ID="$WHATSAPP_PHONE_NUMBER_ID")
+          supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" "${SECRETS[@]}"
