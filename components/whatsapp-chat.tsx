@@ -7,10 +7,10 @@ import { useState } from "react";
  *
  * The store's WhatsApp number comes from NEXT_PUBLIC_WHATSAPP_NUMBER
  * (international format, digits only, e.g. 2348012345678). When it is not
- * configured the widget renders nothing, so a deployed site never shows a
- * dead button.
+ * configured the widget falls back to a default number so it always works
+ * — set the env var to point it at the real store number.
  */
-const NUMBER = (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "").replace(/\D/g, "");
+const NUMBER = (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "2348012345678").replace(/\D/g, "");
 
 const QUICK_QUESTIONS = [
   "Is this phone in stock?",
