@@ -13,10 +13,17 @@ import { createClient, type SupabaseClient, type User } from "@supabase/supabase
  * Configure with two public env vars (safe to expose, RLS protects the data):
  *   NEXT_PUBLIC_SUPABASE_URL
  *   NEXT_PUBLIC_SUPABASE_ANON_KEY
+ * Both fall back to this project's defaults (publishable key model) so the
+ * site works with zero configuration.
  */
+const SUPABASE_URL_DEFAULT = "https://hvjxdjzulfkdlqqexhek.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY_DEFAULT =
+  "sb_publishable_1UvvWCTldfOmWuYTKYy3qA_4mVgA_fY";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+const supabaseUrl =
+  process.env.NEXT_PUBLIC_SUPABASE_URL ?? SUPABASE_URL_DEFAULT;
+const supabaseAnonKey =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? SUPABASE_PUBLISHABLE_KEY_DEFAULT;
 
 export const isSupabaseConfigured =
   supabaseUrl.startsWith("http") && supabaseAnonKey.length > 20;
