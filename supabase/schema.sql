@@ -231,6 +231,25 @@ grant execute on function public.decrement_stock(jsonb) to service_role;
 revoke execute on function public.decrement_stock(jsonb) from anon, authenticated;
 
 -- ============================================================
+-- TABLE & FUNCTION PERMISSIONS
+--   RLS policies (above) decide which *rows* each role can touch;
+--   these grants decide which roles are allowed to talk to the
+--   tables at all. Fresh Supabase projects usually grant these
+--   automatically when tables are created — but on some projects
+--   the defaults are missing and every API call fails with
+--   "permission denied for table <name>". Re-granting is
+--   idempotent and safe: with RLS enabled, a role still only ever
+--   sees the rows its policies allow.
+-- ============================================================
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+grant execute on all functions in schema public to anon, authenticated, service_role;
+revoke execute on function public.decrement_stock(jsonb) from anon, authenticated; -- stock RPC stays service-role only
+
+-- ============================================================
 -- Sanity checks
 --   select * from public.orders order by created_at desc limit 20;
 --   select public.is_admin();   -- true after you add yourself
