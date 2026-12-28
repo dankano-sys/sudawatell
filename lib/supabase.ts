@@ -20,10 +20,12 @@ const SUPABASE_URL_DEFAULT = "https://hvjxdjzulfkdlqqexhek.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY_DEFAULT =
   "sb_publishable_1UvvWCTldfOmWuYTKYy3qA_4mVgA_fY";
 
+// `||` (not `??`): CI sets these env vars to *empty strings* when the repo
+// variables are unconfigured, and the defaults must win over "" as well.
 const supabaseUrl =
-  process.env.NEXT_PUBLIC_SUPABASE_URL ?? SUPABASE_URL_DEFAULT;
+  process.env.NEXT_PUBLIC_SUPABASE_URL || SUPABASE_URL_DEFAULT;
 const supabaseAnonKey =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? SUPABASE_PUBLISHABLE_KEY_DEFAULT;
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || SUPABASE_PUBLISHABLE_KEY_DEFAULT;
 
 export const isSupabaseConfigured =
   supabaseUrl.startsWith("http") && supabaseAnonKey.length > 20;
