@@ -51,7 +51,9 @@ There is no test suite. Verify changes with `npm run build` (it type-checks) plu
 
 ## Deployment
 
-`.github/workflows/deploy.yml` on push to `main`: builds with `NEXT_PUBLIC_BASE_PATH=/sudawatell`, publishes `out/` to GitHub Pages. `package-lock.json` must stay in the repository (`actions/setup-node` with `cache: npm` requires it). The `email_function` job skips silently unless its secrets are configured.
+`.github/workflows/deploy.yml` on push to `main`: builds with `NEXT_PUBLIC_BASE_PATH=/sudawatell`, publishes `out/` to GitHub Pages. `package-lock.json` must stay in the repository (`actions/setup-node` with `cache: npm` requires it) and must remain a **full** npm lockfile — `npm ci` consumers such as Cloudflare Pages need the complete dependency tree; never replace it with a root-only skeleton. The `email_function` job skips silently unless its secrets are configured.
+
+Cloudflare Pages (optional second host): framework preset **None** (the Next.js preset requires an edge runtime, which a static export does not have), build command `npm run build`, output directory `out`, environment variable `NODE_VERSION=22`, and no `NEXT_PUBLIC_BASE_PATH` (Cloudflare serves from the domain root).
 
 ## Conventions
 

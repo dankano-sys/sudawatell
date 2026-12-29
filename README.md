@@ -75,6 +75,19 @@ Pushing to `main` triggers `.github/workflows/deploy.yml`, which builds the stat
 
 Keep `package-lock.json` in the repository — the workflow's `actions/setup-node` npm cache requires it. The product photos (20 files under `public/images/products/`) are committed; the workflow's bootstrap download step is a no-op and can be ignored.
 
+### Deploying to Cloudflare Pages (optional mirror)
+
+The site is a pure static export, so it also runs on Cloudflare Pages (free). In the Pages build configuration:
+
+- **Framework preset:** `None` — do **not** pick Next.js; that preset expects an edge-runtime server, which this app intentionally does not have.
+- **Build command:** `npm run build`
+- **Build output directory:** `out`
+- **Environment variable:** `NODE_VERSION` = `22` (Next.js 15.5 requires Node ≥ 20.9)
+- Leave `NEXT_PUBLIC_BASE_PATH` unset — Cloudflare serves the site from the domain root.
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_WHATSAPP_NUMBER` work exactly as in the table above (all optional).
+
+GitHub Pages and Cloudflare Pages can stay deployed side by side — every push to `main` updates both.
+
 ## Project structure
 
 ```
