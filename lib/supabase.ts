@@ -123,6 +123,20 @@ export async function saveSubscriber(email: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+// ---------- Password reset helpers ----------
+
+/** Sends a password reset email to the given address. Resolves when Supabase's
+ * email-sending job has been queued.  Returns void (never throws on account-not-found
+ * — Supabase's design: "If the user exists, reset instructions are sent" per Supabase
+ * docs). */
+export async function resetPasswordForEmail(email: string): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+
+  const { error } = await supabase.auth.resetPasswordForEmail(email);
+  if (error) throw new Error(error.message);
+}
+
 // ---------- Auth helpers ----------
 
 /** Email + password sign up. Returns the user, or null when unconfirmed. */
