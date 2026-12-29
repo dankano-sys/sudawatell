@@ -1,0 +1,18 @@
+// Cloudflare Workers static-asset deployment for the Sudatell static export.
+//
+// `npm run build` produces out/ (pure HTML/JS — no server runtime), and
+// `npx wrangler deploy` uploads that directory as static assets.
+//
+// The `name` must match the Worker created in the Cloudflare dashboard
+// (default: the repository name). Build command on Workers Builds:
+//   `npm run build`   — do NOT use `npx opennextjs-cloudflare build`;
+//                       that adapter is only for server-rendered apps.
+{
+  "name": "sudawatell",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./out",
+    // Serve out/404.html for URLs that do not match a file.
+    "not_found_handling": "404-page"
+  }
+}
