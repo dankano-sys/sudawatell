@@ -75,18 +75,25 @@ Pushing to `main` triggers `.github/workflows/deploy.yml`, which builds the stat
 
 Keep `package-lock.json` in the repository — the workflow's `actions/setup-node` npm cache requires it. The product photos (20 files under `public/images/products/`) are committed; the workflow's bootstrap download step is a no-op and can be ignored.
 
-### Deploying to Cloudflare Pages (optional mirror)
+### Deploying to Cloudflare (optional mirror)
 
-The site is a pure static export, so it also runs on Cloudflare Pages (free). In the Pages build configuration:
+The site is a pure static export — no server runtime — so on Cloudflare it must be deployed as **static assets**, never with a Next.js server adapter. `wrangler.jsonc` in the repo root tells Wrangler to upload the `out/` directory as static assets (with `404.html` as the not-found fallback).
 
-- **Framework preset:** `None` — do **not** pick Next.js; that preset expects an edge-runtime server, which this app intentionally does not have.
-- **Build command:** `npm run build`
-- **Build output directory:** `out`
-- **Environment variable:** `NODE_VERSION` = `22` (Next.js 15.5 requires Node ≥ 20.9)
-- Leave `NEXT_PUBLIC_BASE_PATH` unset — Cloudflare serves the site from the domain root.
-- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_WHATSAPP_NUMBER` work exactly as in the table above (all optional).
+**Workers Builds (Git-connected Worker — Cloudflare's recommended flow):**
 
-GitHub Pages and Cloudflare Pages can stay deployed side by side — every push to `main` updates both.
+- **Build command:** `npm run build` — do **not** use `npx opennextjs-cloudflare build`; that adapter is for server-rendered apps and always fails on a static export.
+- **Deploy command:** `npx wrangler deploy` (uses `wrangler.jsonc`).
+- The `name` field in `wrangler.jsonc` must match the Worker name in the dashboard (default: the repository name).
+- **Environment variable:** `NODE_VERSION` = `22` (Next.js 15.5 requires Node ≥ 20.9; the Supabase packages require ≥ 22).
+
+**Cloudflare Pages (legacy alternative, still available):**
+
+- **Framework preset:** `None` — do **not** pick Next.js; that preset runs the same OpenNext adapter and fails on a static export.
+- **Build command:** `npm run build` — **Build output directory:** `out` — `NODE_VERSION` = `22`.
+
+Either way, leave `NEXT_PUBLIC_BASE_PATH` unset — Cloudflare serves the site from the domain root. `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_WHATSAPP_NUMBER` work exactly as in the table above (all optional).
+
+GitHub Pages and Cloudflare can stay deployed side by side — every push to `main` updates both.
 
 ## Project structure
 
@@ -98,6 +105,7 @@ public/      static assets incl. 20 product images
 supabase/    SQL (schema, grants, email webhook) + functions/order-emails Edge Function
 .github/     deploy workflow
 AGENTS.md    context file for AI coding editors (Kilo Code, Antigravity, Cursor, …)
+wrangler.jsonc  Cloudflare Workers static-asset deploy config
 ```
 
 ## Using AI coding agents
