@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { signIn, signUp, isSupabaseConfigured } from "@/lib/supabase";
+import { signIn, signUp, resetPasswordForEmail, isSupabaseConfigured } from "@/lib/supabase";
 import { useAuth } from "@/components/auth-context";
 
 type Mode = "signin" | "signup";
@@ -71,6 +71,27 @@ export default function LoginPage() {
           router.push("/account");
         }
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleForgotPassword() {
+    setError(null);
+    setNotice(null);
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError("Enter your email address first, then click reset.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await resetPasswordForEmail(trimmed);
+      setNotice(
+        `If an account exists for ${trimmed}, we sent password reset instructions to your inbox.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -153,6 +174,19 @@ export default function LoginPage() {
             {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
           </button>
         </form>
+
+        {mode === "signin" && (
+          <div className="mt-3 flex items-center justify-center gap-1.5 text-xs">
+            <span className="text-muted">Forgot your password?</span>
+            <button
+              type="button"
+              onClick={handleForgotPassword}
+              className="font-medium text-accent underline underline-offset-2 hover:opacity-80"
+            >
+              Reset it
+            </button>
+          </div>
+        )}
 
         <p className="mt-5 text-center text-xs text-muted">
           Guest checkout still works — an account only adds order tracking.
