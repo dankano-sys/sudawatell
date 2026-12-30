@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signIn, signUp, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { asset } from "@/lib/paths";
 import { useAuth } from "@/components/auth-context";
@@ -18,6 +18,12 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Deep link support: /login?forgot=1 opens the reset form directly
+  // (used by the admin screen's "Forgot password?" entry).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("forgot")) setMode("forgot");
+  }, []);
 
   if (!isSupabaseConfigured) {
     return (

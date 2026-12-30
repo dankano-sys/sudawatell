@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getSupabase, isSupabaseConfigured, notifyOrderEmail } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { useAuth } from "@/components/auth-context";
 import { formatPrice } from "@/lib/products";
+import { notifyOrderEmail } from "@/lib/supabase";
 import AdminUsers from "@/components/admin-users";
 import AdminInventory from "@/components/admin-inventory";
 import {
@@ -98,9 +99,14 @@ export default function AdminPage() {
       <div className="mx-auto flex max-w-md flex-col items-center gap-4 px-4 py-28 text-center">
         <h1 className="text-2xl font-bold">Admin sign in required</h1>
         <p className="text-sm text-muted">Sign in with an account that is on the admin allow-list.</p>
-        <Link href="/login" className="btn-primary mt-2 rounded-full px-8 py-3 text-sm font-semibold">
-          Sign in
-        </Link>
+        <div className="mt-2 flex flex-col items-center gap-3">
+          <Link href="/login" className="btn-primary rounded-full px-8 py-3 text-sm font-semibold">
+            Sign in
+          </Link>
+          <Link href="/login?forgot=1" className="text-sm font-medium text-accent hover:underline">
+            Forgot password?
+          </Link>
+        </div>
       </div>
     );
   }
