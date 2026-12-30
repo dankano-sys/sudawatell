@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { products, usedPhones, accessories, brands } from "@/lib/products";
 import { asset } from "@/lib/paths";
-import ProductCard from "@/components/product-card";
-import HeroShowcase from "@/components/hero-showcase";
+import { DbGrid, DbHero } from "@/components/db-sections";
 import WhatsAppChat from "@/components/whatsapp-chat";
 
 const featured = products.filter((p) => p.featured);
@@ -77,7 +76,7 @@ export default function HomePage() {
 
           <div className="relative mx-auto w-full max-w-md lg:max-w-none">
             <div className="absolute inset-x-10 top-1/2 h-40 -translate-y-1/2 rounded-full bg-accent/25 blur-[90px]" />
-            <HeroShowcase phones={heroPhones} />
+            <DbHero staticPhones={heroPhones} />
           </div>
         </div>
       </section>
@@ -112,9 +111,12 @@ export default function HomePage() {
           </Link>
         </div>
         <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {featured.slice(0, 4).map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
+          <DbGrid
+            section="featured"
+            staticItems={featured.slice(0, 4)}
+            limit={8}
+            gridClass="grid gap-5 sm:grid-cols-2 lg:grid-cols-4"
+          />
         </div>
       </section>
 
@@ -201,9 +203,12 @@ export default function HomePage() {
           </Link>
         </div>
         <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {newest.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
+          <DbGrid
+            section="new"
+            staticItems={newest}
+            limit={6}
+            gridClass="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+          />
         </div>
       </section>
 
@@ -223,9 +228,11 @@ export default function HomePage() {
             </Link>
           </div>
           <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {accessories.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
+            <DbGrid
+              section="accessories"
+              staticItems={accessories}
+              gridClass="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+            />
           </div>
         </div>
       </section>
@@ -246,9 +253,12 @@ export default function HomePage() {
           </Link>
         </div>
         <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {usedPhones.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
+          <DbGrid
+            section="used"
+            staticItems={usedPhones}
+            limit={8}
+            gridClass="grid gap-5 sm:grid-cols-2 lg:grid-cols-4"
+          />
         </div>
       </section>
 

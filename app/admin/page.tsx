@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getSupabase, getStockRows, saveStockRow, syncStockFromCatalog, isSupabaseConfigured, type StockRow } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured, notifyOrderEmail } from "@/lib/supabase";
 import { useAuth } from "@/components/auth-context";
-import { catalog, formatPrice } from "@/lib/products";
-import type { Product } from "@/lib/types";
+import { formatPrice } from "@/lib/products";
+import AdminUsers from "@/components/admin-users";
+import AdminInventory from "@/components/admin-inventory";
 import {
   STATUS_ORDER,
   STATUS_STYLES,
@@ -17,19 +18,15 @@ import {
 
 type Subscriber = { id: string; email: string; source: string; created_at: string };
 
-type StockDraft = { stock: number; threshold: number };
+type Stats = { orders: number; revenue: number; subscribers: number; users: number };
 
-type Stats = { orders: number; revenue: number; subscribers: number; lowStock: number };
+type Tab = "orders" | "users" | "inventory" | "subscribers";
 
 export default function AdminPage() {
   const { user, isAdmin, loading } = useAuth();
-  const [tab, setTab] = useState<"orders" | "subscribers" | "inventory">("orders");
+  const [tab, setTab] = useState<Tab>("orders");
   const [orders, setOrders] = useState<OrderRow[] | null>(null);
   const [subs, setSubs] = useState<Subscriber[] | null>(null);
-  const [stockRows, setStockRows] = useState<StockRow[] | null>(null);
-  const [stockDrafts, setStockDrafts] = useState<Record<string, StockDraft>>({});
-  const [syncing, setSyncing] = useState(false);
-  const [savedId, setSavedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -60,59 +57,24 @@ export default function AdminPage() {
     else setSubs(data ?? []);
   }, []);
 
-  const loadStock = useCallback(async () => {
-    try {
-      const rows = await getStockRows();
-      setStockRows(rows);
-      setStockDrafts((prev) => {
-        const next: Record<string, StockDraft> = {};
-        for (const p of catalog) {
-          const row = rows.find((r) => r.product_id === p.id);
-          next[p.id] = prev[p.id] ?? {
-            stock: row ? row.stock : p.stock,
-            threshold: row ? row.low_stock_threshold : 5,
-          };
-        }
-        return next;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load inventory.");
-    }
-  }, []);
-
   useEffect(() => {
     if (!isAdmin) return;
     void loadOrders();
     void loadSubs();
-    void loadStock();
-  }, [isAdmin, loadOrders, loadSubs, loadStock]);
+  }, [isAdmin, loadOrders, loadSubs]);
 
   const stats: Stats | null = useMemo(() => {
-    if (!orders || !subs || !stockRows) return null;
+    if (!orders || !subs) return null;
     return {
       orders: orders.length,
       revenue: orders
         .filter((o) => o.status !== "cancelled")
         .reduce((sum, o) => sum + Number(o.total), 0),
       subscribers: subs.length,
-      lowStock: stockRows.filter((r) => r.stock <= r.low_stock_threshold).length,
+      users: orders.filter((o, i) => orders.findIndex((x) => x.email === o.email) === i && o.email)
+        .length,
     };
-  }, [orders, subs, stockRows]);
-
-  /** catalog rows for the inventory tab, low-stock first, untracked last */
-  const stockMap = useMemo(
-    () => new Map((stockRows ?? []).map((r) => [r.product_id, r])),
-    [stockRows]
-  );
-
-  const inventory: Product[] = useMemo(() => {
-    const rank = (p: Product) => {
-      const row = stockMap.get(p.id);
-      if (!row) return 2;
-      return row.stock <= row.low_stock_threshold ? 0 : 1;
-    };
-    return [...catalog].sort((a, b) => rank(a) - rank(b));
-  }, [stockMap]);
+  }, [orders, subs]);
 
   const filtered = useMemo(() => {
     if (!orders) return null;
@@ -175,6 +137,15 @@ export default function AdminPage() {
       setOrders((prev) =>
         prev ? prev.map((o) => (o.id === order.id ? { ...o, status } : o)) : prev
       );
+      // status email to the customer + admin notice on cancellations
+      void notifyOrderEmail(
+        "UPDATE",
+        {
+          ...order,
+          status,
+        },
+        { ...order, status: order.status }
+      );
     } catch {
       setError("Failed to update status.");
     } finally {
@@ -210,35 +181,12 @@ export default function AdminPage() {
     }
   }
 
-  async function saveStock(productId: string) {
-    const draft = stockDrafts[productId];
-    if (!draft) return;
-    setBusyId(productId);
-    setError(null);
-    try {
-      await saveStockRow(productId, Math.max(0, Math.floor(draft.stock)), Math.max(0, Math.floor(draft.threshold)));
-      await loadStock();
-      setSavedId(productId);
-      setTimeout(() => setSavedId((id) => (id === productId ? null : id)), 1500);
-    } catch {
-      setError("Failed to save stock.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function syncCatalog() {
-    setSyncing(true);
-    setError(null);
-    try {
-      await syncStockFromCatalog(catalog.map((p) => ({ product_id: p.id, stock: p.stock })));
-      await loadStock();
-    } catch {
-      setError("Failed to sync inventory from catalog.");
-    } finally {
-      setSyncing(false);
-    }
-  }
+  const TABS: { id: Tab; label: string }[] = [
+    { id: "orders", label: "orders" },
+    { id: "users", label: "users" },
+    { id: "inventory", label: "inventory" },
+    { id: "subscribers", label: "subscribers" },
+  ];
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
@@ -258,28 +206,28 @@ export default function AdminPage() {
           {[
             { label: "Orders", value: String(stats.orders) },
             { label: "Revenue (excl. cancelled)", value: formatPrice(stats.revenue) },
+            { label: "Customers (ordered)", value: String(stats.users) },
             { label: "Newsletter subscribers", value: String(stats.subscribers) },
-            { label: "Low-stock products", value: String(stats.lowStock), danger: stats.lowStock > 0 },
           ].map((card) => (
             <div key={card.label} className="rounded-2xl border border-line bg-card p-6">
               <p className="text-xs uppercase tracking-widest text-muted">{card.label}</p>
-              <p className={`mt-2 text-2xl font-bold ${card.danger ? "text-red-300" : ""}`}>{card.value}</p>
+              <p className="mt-2 text-2xl font-bold">{card.value}</p>
             </div>
           ))}
         </div>
       )}
 
       {/* tabs */}
-      <div className="mt-8 flex gap-2">
-        {(["orders", "subscribers", "inventory"] as const).map((t) => (
+      <div className="mt-8 flex flex-wrap gap-2">
+        {TABS.map((t) => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
+            key={t.id}
+            onClick={() => setTab(t.id)}
             className={`rounded-full px-5 py-2 text-sm font-semibold capitalize transition ${
-              tab === t ? "bg-accent text-white" : "border border-line text-muted hover:text-white"
+              tab === t.id ? "bg-accent text-white" : "border border-line text-muted hover:text-white"
             }`}
           >
-            {t}
+            {t.label}
           </button>
         ))}
       </div>
@@ -411,7 +359,11 @@ export default function AdminPage() {
             </div>
           )}
         </>
-      ) : tab === "subscribers" ? (
+      ) : tab === "users" ? (
+        <AdminUsers />
+      ) : tab === "inventory" ? (
+        <AdminInventory />
+      ) : (
         <div className="mt-5 overflow-hidden rounded-2xl border border-line bg-card">
           {subs === null ? (
             <div className="flex justify-center py-14">
@@ -453,116 +405,6 @@ export default function AdminPage() {
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      ) : (
-        <div>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <p className="max-w-xl text-sm leading-relaxed text-muted">
-              Stock decreases automatically with every order. When a product
-              reaches its threshold you get a low-stock warning in your order
-              email and WhatsApp alerts.
-            </p>
-            <button
-              onClick={() => void syncCatalog()}
-              disabled={syncing}
-              className="rounded-full border border-line px-5 py-2 text-sm font-semibold transition hover:border-accent/60 disabled:opacity-50"
-            >
-              {syncing ? "Syncing…" : "Track all catalog products"}
-            </button>
-          </div>
-
-          {stockRows === null ? (
-            <div className="mt-8 flex justify-center">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-accent" />
-            </div>
-          ) : (
-            <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-card">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-line text-left text-xs uppercase tracking-widest text-muted">
-                    <th className="px-5 py-3 font-medium">Product</th>
-                    <th className="px-5 py-3 font-medium">Stock</th>
-                    <th className="px-5 py-3 font-medium">Alert at</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {inventory.map((p) => {
-                    const row = stockMap.get(p.id);
-                    const draft = stockDrafts[p.id] ?? { stock: p.stock, threshold: 5 };
-                    const low = !!row && row.stock <= row.low_stock_threshold;
-                    const dirty =
-                      !row ||
-                      draft.stock !== row.stock ||
-                      draft.threshold !== row.low_stock_threshold;
-                    return (
-                      <tr key={p.id} className="border-b border-line/60 last:border-0">
-                        <td className="px-5 py-3">
-                          <p className="font-medium text-soft">{p.name}</p>
-                          <p className="text-xs text-muted">{p.brand} · catalog default {p.stock}</p>
-                        </td>
-                        <td className="px-5 py-3">
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.stock}
-                            onChange={(e) =>
-                              setStockDrafts((d) => ({
-                                ...d,
-                                [p.id]: { ...d[p.id], stock: Number(e.target.value) },
-                              }))
-                            }
-                            aria-label={`Stock for ${p.name}`}
-                            className="w-20 rounded-lg border border-line bg-white/[0.04] px-3 py-1.5 text-sm focus:border-accent/60 focus:outline-none"
-                          />
-                        </td>
-                        <td className="px-5 py-3">
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.threshold}
-                            onChange={(e) =>
-                              setStockDrafts((d) => ({
-                                ...d,
-                                [p.id]: { ...d[p.id], threshold: Number(e.target.value) },
-                              }))
-                            }
-                            aria-label={`Low-stock threshold for ${p.name}`}
-                            className="w-20 rounded-lg border border-line bg-white/[0.04] px-3 py-1.5 text-sm focus:border-accent/60 focus:outline-none"
-                          />
-                        </td>
-                        <td className="px-5 py-3">
-                          {!row ? (
-                            <span className="rounded-full border border-line px-2.5 py-1 text-xs text-muted">Not tracked</span>
-                          ) : low ? (
-                            <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-300">Low stock</span>
-                          ) : (
-                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300">OK</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          <button
-                            onClick={() => void saveStock(p.id)}
-                            disabled={busyId === p.id}
-                            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
-                              savedId === p.id
-                                ? "border border-emerald-500/40 text-emerald-300"
-                                : dirty
-                                  ? "bg-accent text-white hover:opacity-90"
-                                  : "border border-line text-muted"
-                            }`}
-                          >
-                            {savedId === p.id ? "Saved" : "Save"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
           )}
         </div>
       )}
