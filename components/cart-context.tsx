@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { CartItem, Product } from "@/lib/types";
-import { getProductById, storagePrice } from "@/lib/products";
+import { storagePrice } from "@/lib/products";
+import { resolveProductById, useRegistryVersion } from "@/lib/product-store";
 
 type CartContextType = {
   items: CartItem[];
@@ -38,6 +39,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const registryVersion = useRegistryVersion(); // totals recompute when products load
 
   useEffect(() => {
     try {
@@ -109,14 +111,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     let c = 0;
     let s = 0;
     for (const item of items) {
-      const product = getProductById(item.productId);
+      const product = resolveProductById(item.productId);
       if (!product) continue;
       c += item.qty;
       s += storagePrice(product, item.storage) * item.qty;
     }
     const d = promo ? Math.round(s * VALID_PROMOS[promo] * 100) / 100 : 0;
     return { count: c, subtotal: s, discount: d };
-  }, [items, promo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, promo, registryVersion]);
 
   const value: CartContextType = {
     items,

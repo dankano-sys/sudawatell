@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { products, usedPhones, accessories, formatPrice } from "@/lib/products";
+import { useRegistryVersion, allRegistryProducts } from "@/lib/product-store";
 import ProductCard from "./product-card";
 
 type SortKey = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
@@ -21,12 +22,21 @@ export default function ShopClient() {
   const dealsOnly = params.get("deals") === "1";
   const newOnly = params.get("new") === "1";
   const viewType = params.get("type"); // "accessories" | "used" | null
+  const registryVersion = useRegistryVersion();
 
   const baseList = useMemo(() => {
-    if (viewType === "accessories") return accessories;
-    if (viewType === "used") return usedPhones;
-    return [...products, ...usedPhones];
-  }, [viewType]);
+    // Dashboard-managed products first (they're newest), then the built-in catalog.
+    const db = allRegistryProducts().filter((p) => p.source === "db");
+    const dbFiltered =
+      viewType === "accessories"
+        ? db.filter((p) => p.category === "accessory")
+        : viewType === "used"
+          ? db.filter((p) => p.condition === "Used")
+          : db.filter((p) => p.category === "phone");
+    if (viewType === "accessories") return [...dbFiltered, ...accessories];
+    if (viewType === "used") return [...dbFiltered, ...usedPhones];
+    return [...dbFiltered, ...products, ...usedPhones];
+  }, [viewType, registryVersion]);
 
   const viewBrands = useMemo(
     () => Array.from(new Set(baseList.map((p) => p.brand))),
@@ -52,8 +62,8 @@ export default function ShopClient() {
 
   const filtered = useMemo(() => {
     let list = baseList.filter((p) => {
-      if (dealsOnly && !p.oldPrice) return false;
-      if (newOnly && !p.isNew) return false;
+      if (dealsOnly && !p.oldPrice && !p.sections?.includes("deal")) return false;
+      if (newOnly && !p.isNew && !p.sections?.includes("new")) return false;
       if (selectedBrands.length && !selectedBrands.includes(p.brand)) return false;
       if (inStockOnly && p.stock <= 0) return false;
       if (query.trim()) {

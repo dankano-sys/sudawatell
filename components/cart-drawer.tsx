@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCart } from "./cart-context";
-import { getProductById, storagePrice, formatPrice } from "@/lib/products";
+import { storagePrice, formatPrice } from "@/lib/products";
+import { resolveProductById, productHref } from "@/lib/product-store";
 import { asset } from "@/lib/paths";
 
 export default function CartDrawer() {
@@ -60,11 +61,11 @@ export default function CartDrawer() {
           <>
             <ul className="flex-1 divide-y divide-line overflow-y-auto px-5">
               {items.map((item, index) => {
-                const product = getProductById(item.productId);
+                const product = resolveProductById(item.productId);
                 if (!product) return null;
                 return (
                   <li key={`${item.productId}-${item.storage}-${item.color}`} className="flex gap-4 py-4">
-                    <Link href={`/products/${product.slug}`} onClick={close} className="shrink-0">
+                    <Link href={productHref(product)} onClick={close} className="shrink-0">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={asset(product.image)}
@@ -75,7 +76,7 @@ export default function CartDrawer() {
                     <div className="flex flex-1 flex-col">
                       <div className="flex items-start justify-between gap-2">
                         <Link
-                          href={`/products/${product.slug}`}
+                          href={productHref(product)}
                           onClick={close}
                           className="text-sm font-semibold leading-snug hover:text-accent"
                         >

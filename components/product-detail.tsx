@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Product } from "@/lib/types";
 import { formatPrice, storagePrice } from "@/lib/products";
@@ -12,8 +12,14 @@ export default function ProductDetail({ product }: { product: Product }) {
   const [color, setColor] = useState(product.colors[0].name);
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(false);
+  const [imgIndex, setImgIndex] = useState(0);
   const { add, open } = useCart();
   const router = useRouter();
+
+  const gallery = product.images && product.images.length > 0 ? product.images : [product.image];
+  useEffect(() => {
+    setImgIndex(0);
+  }, [product.id]);
 
   const price = storagePrice(product, storage);
   const off = product.oldPrice ? Math.round((1 - price / (product.oldPrice + (price - product.price))) * 100) : 0;
@@ -36,11 +42,28 @@ export default function ProductDetail({ product }: { product: Product }) {
         <div className="card-glow overflow-hidden rounded-3xl border border-line bg-gradient-to-b from-[#191922] to-[#0d0d13] p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={asset(product.image)}
+            src={asset(gallery[Math.min(imgIndex, gallery.length - 1)])}
             alt={product.name}
             className="aspect-square w-full rounded-2xl object-cover"
           />
         </div>
+        {gallery.length > 1 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {gallery.map((src, i) => (
+              <button
+                key={`${src}-${i}`}
+                onClick={() => setImgIndex(i)}
+                aria-label={`Show photo ${i + 1}`}
+                className={`overflow-hidden rounded-xl border transition ${
+                  i === imgIndex ? "border-accent" : "border-line hover:border-line-2"
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={asset(src)} alt={`Photo ${i + 1}`} className="h-16 w-16 object-cover" />
+              </button>
+            ))}
+          </div>
+        )}
         {product.specs && (
           <div className="mt-4 grid grid-cols-3 gap-3">
             {[

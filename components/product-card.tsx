@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Product } from "@/lib/types";
 import { formatPrice } from "@/lib/products";
+import { productHref } from "@/lib/product-store";
 import { asset } from "@/lib/paths";
 
 export default function ProductCard({ product }: { product: Product }) {
@@ -10,7 +11,7 @@ export default function ProductCard({ product }: { product: Product }) {
 
   return (
     <Link
-      href={`/products/${product.slug}`}
+      href={productHref(product)}
       className="card-glow group fade-up relative flex flex-col overflow-hidden rounded-2xl border border-line bg-card transition duration-300 hover:-translate-y-1 hover:border-line-2"
     >
       <div className="relative aspect-square overflow-hidden bg-gradient-to-b from-[#1a1a24] to-[#101016]">
