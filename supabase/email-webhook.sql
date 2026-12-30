@@ -3,10 +3,12 @@
 -- Requires supabase/schema.sql to be installed first.
 --
 -- Setup order:
---   1. Deploy the edge function (see README → "Email receipts"):
+--   1. Deploy the edge function (see README → "Order emails & admin alerts"):
 --        supabase functions deploy order-emails
 --        supabase secrets set ORDER_EMAILS_WEBHOOK_SECRET=<pick a long random string>
 --      and set the SAME secret as the vault value below.
+--      (This webhook is now optional — the site calls the function
+--       directly with the public anon key, idempotently.)
 --   2. Run this file in the Supabase SQL editor. It creates the two
 --      vault secrets (edit the placeholder values first!) and the
 --      trigger that fires the function on order insert/update.
@@ -18,12 +20,13 @@ create extension if not exists pg_net;
 -- 1) Configuration secrets stored in Vault (not visible in plaintext SQL)
 --    EDIT THE TWO VALUES BELOW BEFORE RUNNING:
 --    • order_emails_function_url — your project's function URL
+--      (pre-filled below with this project's URL)
 --    • order_emails_webhook_secret — must match the ORDER_EMAILS_WEBHOOK_SECRET
 --      you set on the function
 -- ------------------------------------------------------------
 do $$
 declare
-  fn_url text := 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/order-emails';
+  fn_url text := 'https://hvjxdjzulfkdlqqexhek.supabase.co/functions/v1/order-emails';
   hook_secret text := 'CHANGE-ME-long-random-string';
 begin
   if not exists (select 1 from vault.decrypted_secrets where name = 'order_emails_function_url') then
@@ -88,6 +91,8 @@ create trigger orders_email_trigger
 -- • UPDATE emails fire only when the status column changes.
 -- • Fires with the row data; the function fetches order_items itself
 --   with the service-role key (never exposed to the browser).
+-- • The function is idempotent (email_log table in admin-setup.sql),
+--   so this webhook and the site's direct calls never double-send.
 -- • Test manually:
 --     update public.orders set status = 'shipped'
 --     where order_code = 'SD-XXXXXX';

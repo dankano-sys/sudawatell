@@ -1,23 +1,33 @@
 // Supabase Edge Function — order emails
 // -------------------------------------
-// Invoked by the database webhook in supabase/email-webhook.sql whenever an
-// order is created or its status changes. Sends customer emails via Resend.
+// Sends customer receipts/status emails and admin alerts via Resend, and
+// decrements inventory after every new order. Can be invoked two ways:
+//   1. Directly from the site (lib/supabase.ts → notifyOrderEmail) with the
+//      public anon key — this is the default path, no webhook setup needed.
+//   2. By the optional database webhook in supabase/email-webhook.sql with
+//      the ORDER_EMAILS_WEBHOOK_SECRET.
+// The email_log table (supabase/admin-setup.sql) makes every event fire
+// exactly once, so both paths can coexist without double-sending.
 //
 // Deploy:
 //   supabase functions deploy order-emails
-//   supabase secrets set RESEND_API_KEY=re_xxx ORDER_EMAILS_WEBHOOK_SECRET=xxx \
-//     EMAIL_FROM="Sudatell <orders@yourdomain.com>" ADMIN_EMAIL="owner@shop.com" \
-//     ADMIN_WHATSAPP="2348012345678" CALLMEBOT_APIKEY="..."
-//     (or WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID for the official Cloud API)
+//   supabase secrets set RESEND_API_KEY=re_xxx ADMIN_EMAIL=owner@yourshop.com \
+//     EMAIL_FROM="Sudatell <onboarding@resend.dev>" STORE_URL=https://your-site \
+//     ORDER_EMAILS_WEBHOOK_SECRET=xxx ADMIN_WHATSAPP=2348012345678 \
+//     CALLMEBOT_APIKEY=... (optional WhatsApp alerts; or WHATSAPP_TOKEN +
+//     WHATSAPP_PHONE_NUMBER_ID for the official Cloud API)
 //
-// Secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected by the
-// platform automatically.
+// Secrets SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are
+// injected by the platform automatically.
 
 const WEBHOOK_SECRET = Deno.env.get("ORDER_EMAILS_WEBHOOK_SECRET") ?? "";
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const EMAIL_FROM = Deno.env.get("EMAIL_FROM") ?? "Sudatell <onboarding@resend.dev>";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+// Injected automatically by the Edge runtime. The site itself calls this
+// function with the public anon key (see notifyOrderEmail in lib/supabase.ts).
+const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
 // --- admin notification channels ----------------------------------------
 const ADMIN_EMAIL = Deno.env.get("ADMIN_EMAIL") ?? ""; // "owner@yourshop.com"
@@ -28,7 +38,7 @@ const WHATSAPP_PHONE_NUMBER_ID = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID") ?? "";
 // Option B (simplest): CallMeBot — free personal alerts, no Meta app needed
 const CALLMEBOT_APIKEY = Deno.env.get("CALLMEBOT_APIKEY") ?? "";
 
-const STORE_URL = Deno.env.get("STORE_URL") ?? "https://sudatell.example.com";
+const STORE_URL = Deno.env.get("STORE_URL") ?? "https://sudawatell.kanodrpc.workers.dev";
 
 type OrderRecord = {
   id: string;
@@ -66,7 +76,7 @@ type WebhookPayload = {
 };
 
 const naira = (v: number | string) =>
-  "₦" + Number(v).toLocaleString("en-NG", { maximumFractionDigits: 2 });
+  "\u20a6" + Number(v).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 
 const STATUS_COPY: Record<string, { title: string; body: string }> = {
   new: {
@@ -75,7 +85,7 @@ const STATUS_COPY: Record<string, { title: string; body: string }> = {
   },
   paid: {
     title: "Payment confirmed",
-    body: "Payment confirmed — we're preparing your package for dispatch.",
+    body: "Payment confirmed \u2014 we're preparing your package for dispatch.",
   },
   shipped: {
     title: "Your order is on the way",
@@ -102,7 +112,7 @@ const shell = (title: string, bodyHtml: string) => `
       <div style="color:#b9b9cf;font-size:14px;line-height:1.6;">${bodyHtml}</div>
     </div>
     <div style="padding:16px 28px;border-top:1px solid #26263a;color:#6f6f8a;font-size:11px;">
-      Sudatell — unlocked phones, delivered fast. This is an automated message.
+      Sudatell \u2014 unlocked phones, delivered fast. This is an automated message.
     </div>
   </div>
 </div>`;
@@ -114,7 +124,7 @@ const itemsTable = (items: OrderItemRow[]) => `
       (i) => `
   <tr>
     <td style="padding:8px 0;border-bottom:1px solid #26263a;color:#e7e7f2;font-size:13px;">
-      ${i.name} <span style="color:#8a8aa5;">(${i.storage}, ${i.color}) × ${i.qty}</span>
+      ${i.name} <span style="color:#8a8aa5;">(${i.storage}, ${i.color}) \u00d7 ${i.qty}</span>
     </td>
     <td style="padding:8px 0;border-bottom:1px solid #26263a;color:#e7e7f2;font-size:13px;text-align:right;white-space:nowrap;">
       ${naira(Number(i.unit_price) * i.qty)}
@@ -130,7 +140,7 @@ const receiptBody = (order: OrderRecord, items: OrderItemRow[]) => `
 ${itemsTable(items)}
 <table style="width:100%;font-size:13px;color:#e7e7f2;">
   <tr><td style="padding:4px 0;color:#8a8aa5;">Subtotal</td><td style="text-align:right;">${naira(order.subtotal)}</td></tr>
-  ${Number(order.discount) > 0 ? `<tr><td style="padding:4px 0;color:#8a8aa5;">Discount</td><td style="text-align:right;">−${naira(order.discount)}</td></tr>` : ""}
+  ${Number(order.discount) > 0 ? `<tr><td style="padding:4px 0;color:#8a8aa5;">Discount</td><td style="text-align:right;">\u2212${naira(order.discount)}</td></tr>` : ""}
   <tr><td style="padding:4px 0;color:#8a8aa5;">VAT (7.5%)</td><td style="text-align:right;">${naira(order.tax)}</td></tr>
   <tr><td style="padding:8px 0;font-weight:bold;border-top:1px solid #26263a;">Total paid</td>
       <td style="text-align:right;font-weight:bold;border-top:1px solid #26263a;">${naira(order.total)}</td></tr>
@@ -147,7 +157,7 @@ const statusBody = (order: OrderRecord) => {
 <p>Your order <strong style="color:#8ea2ff;">${order.order_code}</strong> (${naira(order.total)}) has a status update:</p>
 <p style="background:#1a1a2a;border-radius:10px;padding:14px 16px;color:#fff;font-weight:bold;">${copy.title}</p>
 <p>${copy.body}</p>
-<p style="margin-top:16px;"><a href="${STORE_URL}/account" style="color:#8ea2ff;">View order status →</a></p>`;
+<p style="margin-top:16px;"><a href="${STORE_URL}/account" style="color:#8ea2ff;">View order status \u2192</a></p>`;
 };
 
 async function fetchItems(orderId: string): Promise<OrderItemRow[]> {
@@ -190,7 +200,7 @@ async function decrementStock(
 // ---------- admin notifications ----------
 
 const adminOrderBody = (order: OrderRecord, items: OrderItemRow[]) => `
-<p><strong style="color:#fff;">New order ${order.order_code}</strong> — ${naira(order.total)} (${order.payment_method === "delivery" ? "pay on delivery" : "card"})</p>
+<p><strong style="color:#fff;">New order ${order.order_code}</strong> \u2014 ${naira(order.total)} (${order.payment_method === "delivery" ? "pay on delivery" : "card"})</p>
 ${itemsTable(items)}
 <table style="width:100%;font-size:13px;color:#e7e7f2;">
   <tr><td style="padding:4px 0;color:#8a8aa5;">Customer</td><td style="text-align:right;">${order.customer_name}</td></tr>
@@ -198,23 +208,23 @@ ${itemsTable(items)}
   ${order.phone ? `<tr><td style="padding:4px 0;color:#8a8aa5;">Phone</td><td style="text-align:right;">${order.phone}</td></tr>` : ""}
   <tr><td style="padding:4px 0;color:#8a8aa5;">Deliver to</td><td style="text-align:right;">${[order.address, order.city, order.state].filter(Boolean).join(", ")}</td></tr>
 </table>
-<p style="margin-top:16px;"><a href="${STORE_URL}/admin" style="color:#8ea2ff;">Open admin dashboard →</a></p>`;
+<p style="margin-top:16px;"><a href="${STORE_URL}/admin" style="color:#8ea2ff;">Open admin dashboard \u2192</a></p>`;
 
 const adminCancelBody = (order: OrderRecord) => `
 <p>Order <strong style="color:#8ea2ff;">${order.order_code}</strong> (${naira(order.total)}) has been <strong style="color:#ff6b8a;">cancelled</strong>.</p>
 <p>Customer: ${order.customer_name} · ${order.email}${order.phone ? ` · ${order.phone}` : ""}</p>
-<p style="margin-top:16px;"><a href="${STORE_URL}/admin" style="color:#8ea2ff;">Open admin dashboard →</a></p>`;
+<p style="margin-top:16px;"><a href="${STORE_URL}/admin" style="color:#8ea2ff;">Open admin dashboard \u2192</a></p>`;
 
 const lowStockBlock = (items: OrderItemRow[], low: LowStockEntry[], untracked: string[]) => {
   const names = new Map(items.map((i) => [i.product_id, i.name]));
   const lines = [
-    ...low.map((e) => `${names.get(e.product_id) ?? e.product_id} — only ${e.stock} left`),
-    ...untracked.map((pid) => `${names.get(pid) ?? pid} — not tracked yet (sync inventory in admin)`),
+    ...low.map((e) => `${names.get(e.product_id) ?? e.product_id} \u2014 only ${e.stock} left`),
+    ...untracked.map((pid) => `${names.get(pid) ?? pid} \u2014 not tracked yet (sync inventory in admin)`),
   ];
   if (lines.length === 0) return "";
   return `
 <div style="background:#2a1218;border:1px solid #ff6b8a;border-radius:10px;padding:12px 16px;margin-top:14px;">
-  <p style="color:#ff6b8a;font-weight:bold;margin:0 0 6px;">LOW STOCK — restock soon</p>
+  <p style="color:#ff6b8a;font-weight:bold;margin:0 0 6px;">LOW STOCK \u2014 restock soon</p>
   <ul style="color:#e7e7f2;font-size:13px;margin:0;padding-left:18px;">
     ${lines.map((l) => `<li>${l}</li>`).join("")}
   </ul>
@@ -228,17 +238,17 @@ const adminWhatsText = (
   lowStock: { low: LowStockEntry[]; untracked: string[] }
 ) => {
   if (cancelled) {
-    return `SUDATELL — order ${order.order_code} CANCELLED\n` +
+    return `SUDATELL \u2014 order ${order.order_code} CANCELLED\n` +
       `${order.customer_name} · ${naira(order.total)}\n` +
       `Refund / restock may be needed. Dashboard: ${STORE_URL}/admin`;
   }
   const itemLine = items.map((i) => `${i.name} (${i.storage}) x${i.qty}`).join(", ");
   const names = new Map(items.map((i) => [i.product_id, i.name]));
   const lowLines = [
-    ...lowStock.low.map((e) => `LOW STOCK: ${names.get(e.product_id) ?? e.product_id} — ${e.stock} left`),
-    ...lowStock.untracked.map((pid) => `NOT TRACKED: ${names.get(pid) ?? pid} — sync inventory in admin`),
+    ...lowStock.low.map((e) => `LOW STOCK: ${names.get(e.product_id) ?? e.product_id} \u2014 ${e.stock} left`),
+    ...lowStock.untracked.map((pid) => `NOT TRACKED: ${names.get(pid) ?? pid} \u2014 sync inventory in admin`),
   ];
-  return `SUDATELL — NEW ORDER ${order.order_code}\n` +
+  return `SUDATELL \u2014 NEW ORDER ${order.order_code}\n` +
     `${order.customer_name} · ${order.phone || order.email}\n` +
     `${naira(order.total)} (${order.payment_method === "delivery" ? "pay on delivery" : "card"})\n` +
     `${itemLine}\n` +
@@ -295,8 +305,8 @@ async function notifyAdmin(
       await sendEmail(
         ADMIN_EMAIL,
         cancelled
-          ? `Order ${order.order_code} cancelled — Sudatell`
-          : `New order ${order.order_code} — ${naira(order.total)} · Sudatell`,
+          ? `Order ${order.order_code} cancelled \u2014 Sudatell`
+          : `New order ${order.order_code} \u2014 ${naira(order.total)} · Sudatell`,
         shell(cancelled ? "Order cancelled" : "New order received!", body)
       );
       results.email = "sent";
@@ -329,11 +339,44 @@ async function sendEmail(to: string, subject: string, html: string) {
   }
 }
 
+/**
+ * Claims an email slot exactly once (email_log has a unique (order_id, kind)).
+ * Returns true when this invocation is the first for that event, so a database
+ * webhook and a direct site call never double-send.
+ */
+async function claimOnce(orderId: string, kind: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/email_log`, {
+      method: "POST",
+      headers: {
+        apikey: SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=ignore-duplicates,return=representation",
+      },
+      body: JSON.stringify({ order_id: orderId, kind }),
+    });
+    if (!res.ok) return true; // table missing \u2192 don't block emails
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/** Accepts the pg_net webhook secret OR the project's public anon key. */
+function isAuthorized(req: Request): boolean {
+  if (WEBHOOK_SECRET && req.headers.get("x-webhook-secret") === WEBHOOK_SECRET) return true;
+  const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const key = req.headers.get("apikey") ?? bearer;
+  return ANON_KEY !== "" && key === ANON_KEY;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
   }
-  if (!WEBHOOK_SECRET || req.headers.get("x-webhook-secret") !== WEBHOOK_SECRET) {
+  if (!isAuthorized(req)) {
     return new Response("Forbidden", { status: 403 });
   }
   if (!RESEND_API_KEY || !SUPABASE_URL || !SERVICE_ROLE_KEY) {
@@ -349,10 +392,17 @@ Deno.serve(async (req) => {
     }
 
     if (payload.type === "INSERT") {
+      if (!(await claimOnce(order.id, "receipt"))) {
+        console.log(`receipt for ${order.order_code} already sent \u2014 skipping`);
+        return new Response(JSON.stringify({ ok: true, skipped: "duplicate" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       const items = await fetchItems(order.id);
       await sendEmail(
         order.email,
-        `Receipt — order ${order.order_code} · Sudatell`,
+        `Receipt \u2014 order ${order.order_code} · Sudatell`,
         shell("Thank you for your order!", receiptBody(order, items))
       );
       console.log(`receipt sent to ${order.email} for ${order.order_code}`);
@@ -368,19 +418,23 @@ Deno.serve(async (req) => {
         console.error("stock decrement failed (order still recorded):", err);
       }
 
-      const admin = await notifyAdmin(order, items, false, lowStock);
-      console.log(`admin notified for ${order.order_code}:`, JSON.stringify(admin));
+      if (await claimOnce(order.id, "admin-new")) {
+        const admin = await notifyAdmin(order, items, false, lowStock);
+        console.log(`admin notified for ${order.order_code}:`, JSON.stringify(admin));
+      }
     } else if (payload.type === "UPDATE") {
       if (!payload.old_record || payload.old_record.status === order.status) {
         return new Response(JSON.stringify({ skipped: "status unchanged" }), { status: 200 });
       }
-      await sendEmail(
-        order.email,
-        `Order ${order.order_code} is now ${order.status} · Sudatell`,
-        shell("Order status update", statusBody(order))
-      );
-      console.log(`status email sent to ${order.email} for ${order.order_code} -> ${order.status}`);
-      if (order.status === "cancelled") {
+      if (await claimOnce(order.id, `status-${order.status}`)) {
+        await sendEmail(
+          order.email,
+          `Order ${order.order_code} is now ${order.status} · Sudatell`,
+          shell("Order status update", statusBody(order))
+        );
+        console.log(`status email sent to ${order.email} for ${order.order_code} -> ${order.status}`);
+      }
+      if (order.status === "cancelled" && (await claimOnce(order.id, "admin-cancel"))) {
         const admin = await notifyAdmin(order, [], true);
         console.log(`admin notified of cancellation ${order.order_code}:`, JSON.stringify(admin));
       }
