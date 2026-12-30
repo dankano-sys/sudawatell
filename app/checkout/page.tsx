@@ -1,13 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/components/cart-context";
 import { useAuth } from "@/components/auth-context";
-import { getProductById, storagePrice, formatPrice } from "@/lib/products";
+import { getSupabase, saveOrder, notifyOrderEmail, isSupabaseConfigured } from "@/lib/supabase";
+import { storagePrice, formatPrice } from "@/lib/products";
+import { resolveProductById } from "@/lib/product-store";
 import { asset } from "@/lib/paths";
-import { saveOrder, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  EMPTY_CUSTOMER,
+  infoFromLastOrder,
+  infoFromUser,
+  loadCustomerInfo,
+  mergeInfo,
+  saveCustomerInfo,
+  type CustomerInfo,
+} from "@/lib/customer-info";
 
 const TAX_RATE = 0.075;
 
@@ -18,50 +28,78 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"card" | "delivery">("card");
+  const [form, setForm] = useState<CustomerInfo>(EMPTY_CUSTOMER);
+  const [prefilled, setPrefilled] = useState(false);
+  const dirty = useRef<Set<string>>(new Set());
 
   const tax = Math.round(subtotal * TAX_RATE * 100) / 100;
   const grandTotal = total + tax;
 
+  // Prefill contact + shipping details: last order → profile → this browser.
+  useEffect(() => {
+    let cancelled = false;
+    async function prefill() {
+      let info: CustomerInfo = mergeInfo(EMPTY_CUSTOMER, loadCustomerInfo());
+      if (user) {
+        info = mergeInfo(info, infoFromUser(user));
+        const supabase = getSupabase();
+        if (supabase) {
+          const { data } = await supabase
+            .from("orders")
+            .select(
+              "customer_name, email, phone, address, city, state, zip, country"
+            )
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false })
+            .limit(1);
+          if (data?.[0]) info = mergeInfo(info, infoFromLastOrder(data[0] as never));
+        }
+      }
+      if (cancelled) return;
+      setForm((prev) => {
+        // Only fill fields the customer hasn't typed into yet.
+        const next = { ...prev };
+        for (const key of Object.keys(next) as (keyof CustomerInfo)[]) {
+          if (!dirty.current.has(key) && !prev[key] && info[key]) next[key] = info[key];
+        }
+        return next;
+      });
+      setPrefilled(true);
+    }
+    void prefill();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function setField(key: keyof CustomerInfo, value: string) {
+    dirty.current.add(key);
+    setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
   async function placeOrder(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (items.length === 0 || submitting) return;
-    const form = new FormData(e.currentTarget);
-    if (!form.get("name") || !form.get("email") || !form.get("address")) return;
+    const info = form;
+    if (!info.name || !info.email || !info.address) return;
 
     setSubmitting(true);
     setOrderError(null);
     const orderId = "SD-" + Date.now().toString(36).toUpperCase().slice(-6);
-    const str = (key: string) => String(form.get(key) ?? "");
-    const order = {
-      id: orderId,
-      name: str("name"),
-      email: str("email"),
-      total: grandTotal,
-      count: items.length,
-      items: items.map((item) => {
-        const product = getProductById(item.productId);
-        return {
-          name: product?.name ?? "Phone",
-          storage: item.storage,
-          color: item.color,
-          qty: item.qty,
-        };
-      }),
-    };
 
     try {
       // Persist the order to Supabase when configured (demo mode otherwise)
-      await saveOrder({
+      const savedId = await saveOrder({
         order_code: orderId,
         user_id: user?.id ?? null,
-        customer_name: order.name,
-        email: order.email,
-        phone: str("phone"),
-        address: str("address"),
-        city: str("city"),
-        state: str("state"),
-        zip: str("zip"),
-        country: str("country") || "Nigeria",
+        customer_name: info.name,
+        email: info.email,
+        phone: info.phone,
+        address: info.address,
+        city: info.city,
+        state: info.state,
+        zip: info.zip,
+        country: info.country || "Nigeria",
         payment_method: paymentMethod,
         promo_code: promo || null,
         subtotal,
@@ -69,7 +107,7 @@ export default function CheckoutPage() {
         tax,
         total: grandTotal,
         items: items.map((item) => {
-          const product = getProductById(item.productId);
+          const product = resolveProductById(item.productId);
           return {
             product_id: item.productId,
             name: product?.name ?? "Phone",
@@ -81,8 +119,63 @@ export default function CheckoutPage() {
         }),
       });
 
+      // Remember the details so the next checkout is already filled in.
+      saveCustomerInfo({ ...info, country: info.country || "Nigeria" });
+      if (user) {
+        void getSupabase()?.auth.updateUser({
+          data: {
+            full_name: info.name,
+            phone: info.phone,
+            address: info.address,
+            city: info.city,
+            state: info.state,
+            zip: info.zip,
+            country: info.country,
+          },
+        });
+      }
+
+      // Customer receipt + admin alert (idempotent on the function side).
+      if (savedId) {
+        void notifyOrderEmail("INSERT", {
+          id: savedId,
+          order_code: orderId,
+          user_id: user?.id ?? null,
+          customer_name: info.name,
+          email: info.email,
+          phone: info.phone,
+          address: info.address,
+          city: info.city,
+          state: info.state,
+          zip: info.zip,
+          country: info.country || "Nigeria",
+          payment_method: paymentMethod,
+          promo_code: promo || null,
+          subtotal,
+          discount,
+          tax,
+          total: grandTotal,
+          status: "new",
+        });
+      }
+
       try {
-        sessionStorage.setItem(`sudatell-order-${orderId}`, JSON.stringify(order));
+        sessionStorage.setItem(
+          `sudatell-order-${orderId}`,
+          JSON.stringify({
+            id: orderId,
+            name: info.name,
+            email: info.email,
+            total: grandTotal,
+            count: items.length,
+            items: items.map((item) => ({
+              name: resolveProductById(item.productId)?.name ?? "Phone",
+              storage: item.storage,
+              color: item.color,
+              qty: item.qty,
+            })),
+          })
+        );
       } catch {
         // storage unavailable
       }
@@ -119,11 +212,15 @@ export default function CheckoutPage() {
         <div className="space-y-8">
           <section className="rounded-2xl border border-line bg-card p-6">
             <h2 className="font-semibold">1. Contact information</h2>
+            {prefilled && (form.name || form.address) && (
+              <p className="mt-2 text-xs text-mint">Details filled from your last order — edit anything that changed.</p>
+            )}
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="text-xs font-medium text-muted">Full name</span>
                 <input
-                  name="name"
+                  value={form.name}
+                  onChange={(e) => setField("name", e.target.value)}
                   required
                   placeholder="Ada Lovelace"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
@@ -132,7 +229,8 @@ export default function CheckoutPage() {
               <label className="block">
                 <span className="text-xs font-medium text-muted">Email</span>
                 <input
-                  name="email"
+                  value={form.email}
+                  onChange={(e) => setField("email", e.target.value)}
                   type="email"
                   required
                   placeholder="you@email.com"
@@ -142,10 +240,11 @@ export default function CheckoutPage() {
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-muted">Phone</span>
                 <input
-                  name="phone"
+                  value={form.phone}
+                  onChange={(e) => setField("phone", e.target.value)}
                   type="tel"
                   required
-                  placeholder="+1 555 010 1234"
+                  placeholder="+234 801 234 5678"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
                 />
               </label>
@@ -158,7 +257,8 @@ export default function CheckoutPage() {
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-muted">Street address</span>
                 <input
-                  name="address"
+                  value={form.address}
+                  onChange={(e) => setField("address", e.target.value)}
                   required
                   placeholder="123 Marina Boulevard, Apt 4B"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
@@ -167,7 +267,8 @@ export default function CheckoutPage() {
               <label className="block">
                 <span className="text-xs font-medium text-muted">City</span>
                 <input
-                  name="city"
+                  value={form.city}
+                  onChange={(e) => setField("city", e.target.value)}
                   required
                   placeholder="Lagos"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
@@ -176,7 +277,8 @@ export default function CheckoutPage() {
               <label className="block">
                 <span className="text-xs font-medium text-muted">State / region</span>
                 <input
-                  name="state"
+                  value={form.state}
+                  onChange={(e) => setField("state", e.target.value)}
                   required
                   placeholder="Lagos State"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
@@ -185,7 +287,8 @@ export default function CheckoutPage() {
               <label className="block">
                 <span className="text-xs font-medium text-muted">ZIP / postal code</span>
                 <input
-                  name="zip"
+                  value={form.zip}
+                  onChange={(e) => setField("zip", e.target.value)}
                   required
                   placeholder="101001"
                   className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
@@ -194,7 +297,8 @@ export default function CheckoutPage() {
               <label className="block">
                 <span className="text-xs font-medium text-muted">Country</span>
                 <select
-                  name="country"
+                  value={form.country}
+                  onChange={(e) => setField("country", e.target.value)}
                   className="mt-1.5 w-full rounded-xl border border-line bg-card px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
                 >
                   {["Nigeria", "United States", "United Kingdom", "Ghana", "Kenya", "Singapore", "Canada"].map(
@@ -277,7 +381,7 @@ export default function CheckoutPage() {
             <h2 className="font-semibold">Order summary</h2>
             <ul className="mt-4 divide-y divide-line">
               {items.map((item) => {
-                const product = getProductById(item.productId);
+                const product = resolveProductById(item.productId);
                 if (!product) return null;
                 return (
                   <li key={`${item.productId}-${item.storage}-${item.color}`} className="flex items-center gap-3 py-3">

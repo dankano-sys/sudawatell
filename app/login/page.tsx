@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { signIn, signUp, resetPasswordForEmail, isSupabaseConfigured } from "@/lib/supabase";
+import { signIn, signUp, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { asset } from "@/lib/paths";
 import { useAuth } from "@/components/auth-context";
 
-type Mode = "signin" | "signup";
+type Mode = "signin" | "signup" | "forgot";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -60,7 +61,23 @@ export default function LoginPage() {
     setError(null);
     setNotice(null);
     try {
-      if (mode === "signin") {
+      if (mode === "forgot") {
+        const supabase = getSupabase();
+        if (!supabase) throw new Error("Supabase is not configured");
+        // The email link must land on this exact site, so point it at the
+        // URL the visitor is actually on (works on Cloudflare, GitHub Pages
+        // and localhost). The domain must be allow-listed under Supabase →
+        // Authentication → URL Configuration → Redirect URLs.
+        const redirectTo = `${window.location.origin}${asset("/reset-password/")}`;
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+          email.trim(),
+          { redirectTo }
+        );
+        if (resetError) throw new Error(resetError.message);
+        setNotice(
+          `Password reset email sent to ${email.trim()}. Open it on this device and you'll be able to set a new password.`
+        );
+      } else if (mode === "signin") {
         await signIn(email.trim(), password);
         router.push("/account");
       } else {
@@ -71,27 +88,6 @@ export default function LoginPage() {
           router.push("/account");
         }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleForgotPassword() {
-    setError(null);
-    setNotice(null);
-    const trimmed = email.trim();
-    if (!trimmed) {
-      setError("Enter your email address first, then click reset.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await resetPasswordForEmail(trimmed);
-      setNotice(
-        `If an account exists for ${trimmed}, we sent password reset instructions to your inbox.`
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -122,12 +118,14 @@ export default function LoginPage() {
         </div>
 
         <h1 className="mt-6 text-xl font-bold">
-          {mode === "signin" ? "Welcome back" : "Join Sudatell"}
+          {mode === "signin" ? "Welcome back" : mode === "signup" ? "Join Sudatell" : "Reset your password"}
         </h1>
         <p className="mt-1 text-sm text-muted">
           {mode === "signin"
             ? "Sign in to track and manage your orders."
-            : "Create an account to track orders and check out faster."}
+            : mode === "signup"
+              ? "Create an account to track orders and check out faster."
+              : "Enter your account email and we'll send you a reset link."}
         </p>
 
         <form onSubmit={submit} className="mt-6 space-y-4">
@@ -142,18 +140,20 @@ export default function LoginPage() {
               className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
             />
           </label>
-          <label className="block">
-            <span className="text-xs font-medium text-muted">Password</span>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
-            />
-          </label>
+          {mode !== "forgot" && (
+            <label className="block">
+              <span className="text-xs font-medium text-muted">Password</span>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="mt-1.5 w-full rounded-xl border border-line bg-white/[0.03] px-4 py-2.5 text-sm focus:border-accent/60 focus:outline-none"
+              />
+            </label>
+          )}
 
           {error && (
             <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
@@ -171,22 +171,42 @@ export default function LoginPage() {
             disabled={busy}
             className="btn-primary w-full rounded-full py-3 text-sm font-semibold disabled:opacity-60"
           >
-            {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
+            {busy
+              ? "Please wait…"
+              : mode === "signin"
+                ? "Sign in"
+                : mode === "signup"
+                  ? "Create account"
+                  : "Send reset link"}
           </button>
         </form>
 
-        {mode === "signin" && (
-          <div className="mt-3 flex items-center justify-center gap-1.5 text-xs">
-            <span className="text-muted">Forgot your password?</span>
+        <div className="mt-4 flex items-center justify-between text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === "forgot" ? "signin" : "forgot");
+              setError(null);
+              setNotice(null);
+            }}
+            className="font-medium text-accent hover:underline"
+          >
+            {mode === "forgot" ? "← Back to sign in" : "Forgot password?"}
+          </button>
+          {mode === "signin" && (
             <button
               type="button"
-              onClick={handleForgotPassword}
-              className="font-medium text-accent underline underline-offset-2 hover:opacity-80"
+              onClick={() => {
+                setMode("signup");
+                setError(null);
+                setNotice(null);
+              }}
+              className="text-muted hover:text-soft"
             >
-              Reset it
+              Create account
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
         <p className="mt-5 text-center text-xs text-muted">
           Guest checkout still works — an account only adds order tracking.

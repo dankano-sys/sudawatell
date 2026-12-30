@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { getSupabase, isSupabaseConfigured, signOut } from "@/lib/supabase";
+import { getSupabase, isSupabaseConfigured, signOut, notifyOrderEmail } from "@/lib/supabase";
 import { useAuth } from "@/components/auth-context";
 import { formatPrice } from "@/lib/products";
 import {
@@ -25,7 +25,7 @@ export default function AccountPage() {
     const { data, error: err } = await supabase
       .from("orders")
       .select(
-        "id, order_code, status, total, payment_method, created_at, order_items(id, name, storage, color, qty, unit_price)"
+        "id, order_code, status, total, payment_method, created_at, customer_name, email, phone, order_items(id, name, storage, color, qty, unit_price)"
       )
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
@@ -65,6 +65,12 @@ export default function AccountPage() {
         .eq("id", order.id)
         .eq("status", "new");
       if (err) throw err;
+      // customer cancellation email (admin gets notified too)
+      void notifyOrderEmail(
+        "UPDATE",
+        { ...order, status: "cancelled" },
+        { ...order, status: "new" }
+      );
       await load();
     } catch {
       setError("Couldn't cancel the order. Please try again.");
