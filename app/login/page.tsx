@@ -20,9 +20,16 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   // Deep link support: /login?forgot=1 opens the reset form directly
-  // (used by the admin screen's "Forgot password?" entry).
+  // (used by the admin screen's "Forgot password?" entry and by the app-wide
+  // fallback for dead/expired reset links). reset_failed=1 explains why.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has("forgot")) setMode("forgot");
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("forgot")) setMode("forgot");
+    if (params.has("reset_failed")) {
+      setNotice(
+        "That reset link has expired or can't be used here. Enter your email below and we'll send you a fresh one."
+      );
+    }
   }, []);
 
   if (!isSupabaseConfigured) {
