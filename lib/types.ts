@@ -28,6 +28,16 @@ export type Product = {
   category?: "phone" | "accessory";
   condition?: "New" | "Used";
   grade?: "Excellent" | "Good";
+  /** Extra product photos (first one is the main image; mirrors `image`). */
+  images?: string[];
+  /** Homepage sections this product appears in: hero | featured | deal | new | accessories | used */
+  sections?: string[];
+  /** "catalog" = built into the site bundle, "db" = managed from the admin dashboard */
+  source?: "catalog" | "db";
+  /** Supabase row id when source === "db" (admin inventory management) */
+  dbId?: string;
+  /** Admin can hide a DB product without deleting it */
+  active?: boolean;
 };
 
 export type CartItem = {

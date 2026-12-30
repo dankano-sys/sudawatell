@@ -36,7 +36,12 @@ export function getSupabase(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!client) {
     // Sessions persist in localStorage so login survives page reloads.
-    client = createClient(supabaseUrl, supabaseAnonKey);
+    // PKCE is the recommended auth flow for password-reset / magic links:
+    // the email link lands on /reset-password/ with a ?code= the client
+    // exchanges automatically (detectSessionInUrl is on by default).
+    client = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { flowType: "pkce", persistSession: true, detectSessionInUrl: true },
+    });
   }
   return client;
 }
@@ -123,18 +128,35 @@ export async function saveSubscriber(email: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-// ---------- Password reset helpers ----------
+// ---------- Email notifications (order receipts + admin alerts) ----------
 
-/** Sends a password reset email to the given address. Resolves when Supabase's
- * email-sending job has been queued.  Returns void (never throws on account-not-found
- * — Supabase's design: "If the user exists, reset instructions are sent" per Supabase
- * docs). */
-export async function resetPasswordForEmail(email: string): Promise<void> {
-  const supabase = getSupabase();
-  if (!supabase) throw new Error("Supabase is not configured");
-
-  const { error } = await supabase.auth.resetPasswordForEmail(email);
-  if (error) throw new Error(error.message);
+/**
+ * Fire-and-forget call to the `order-emails` edge function.
+ *
+ * The function sends the customer receipt and the admin alert; it is
+ * idempotent (email_log table), so this direct call and the optional
+ * database webhook in supabase/email-webhook.sql never double-send.
+ * Authenticated with the public anon key — no secrets in the browser.
+ */
+export async function notifyOrderEmail(
+  type: "INSERT" | "UPDATE",
+  record: Record<string, unknown>,
+  oldRecord?: Record<string, unknown> | null
+): Promise<void> {
+  if (!isSupabaseConfigured) return;
+  try {
+    await fetch(`${supabaseUrl}/functions/v1/order-emails`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+      },
+      body: JSON.stringify({ type, record, old_record: oldRecord ?? null }),
+    });
+  } catch {
+    // alerts are best-effort; never block the order flow
+  }
 }
 
 // ---------- Auth helpers ----------
@@ -185,6 +207,126 @@ export async function isAdminUser(userId: string): Promise<boolean> {
     .eq("user_id", userId)
     .maybeSingle();
   return Boolean(data);
+}
+
+// ---------- Admin: registered users (see admin_list_users in admin-setup.sql) ----------
+
+export type AdminUserRow = {
+  id: string;
+  email: string | null;
+  full_name: string | null;
+  phone: string | null;
+  email_confirmed: boolean;
+  created_at: string;
+  last_sign_in_at: string | null;
+  is_admin: boolean;
+};
+
+export async function adminListUsers(): Promise<AdminUserRow[]> {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc("admin_list_users");
+  if (error) throw new Error(error.message);
+  return (data as AdminUserRow[]) ?? [];
+}
+
+export type AdminUserUpdate = {
+  userId: string;
+  email?: string;
+  fullName?: string;
+  phone?: string;
+  password?: string;
+  isAdmin?: boolean;
+};
+
+/** Update a user's name / phone / email / password / admin flag. Throws on failure. */
+export async function adminUpdateUser(u: AdminUserUpdate): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+  const { error } = await supabase.rpc("admin_update_user", {
+    p_user_id: u.userId,
+    p_email: u.email?.trim() ? u.email.trim() : null,
+    p_full_name: u.fullName?.trim() ? u.fullName.trim() : null,
+    p_phone: u.phone?.trim() ? u.phone.trim() : null,
+    p_password: u.password && u.password.length >= 6 ? u.password : null,
+    p_is_admin: u.isAdmin === undefined ? null : u.isAdmin,
+  });
+  if (error) throw new Error(error.message);
+}
+
+// ---------- Admin: product inventory (see products table in admin-setup.sql) ----------
+
+export type DbProductPayload = {
+  slug: string;
+  name: string;
+  brand: string;
+  tagline: string;
+  price: number;
+  old_price: number | null;
+  rating: number;
+  reviews: number;
+  stock: number;
+  storages: string[];
+  colors: { name: string; hex: string }[];
+  images: string[];
+  specs: Record<string, string> | null;
+  description: string;
+  highlights: string[];
+  category: "phone" | "accessory";
+  condition: "New" | "Used";
+  grade: string | null;
+  badge: string | null;
+  sections: string[];
+  featured: boolean;
+  is_new: boolean;
+  active: boolean;
+};
+
+export async function saveDbProduct(
+  payload: DbProductPayload,
+  dbId?: string
+): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+  const query = dbId
+    ? supabase.from("products").update(payload).eq("id", dbId)
+    : supabase.from("products").insert(payload);
+  const { error } = await query;
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteDbProduct(dbId: string): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+  const { error } = await supabase.from("products").delete().eq("id", dbId);
+  if (error) throw new Error(error.message);
+}
+
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "avif"]);
+
+function safeFileName(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "jpg";
+  const base = IMAGE_EXTENSIONS.has(ext) ? name.slice(0, name.length - ext.length - 1) : name;
+  const clean = base.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "photo";
+  const finalExt = IMAGE_EXTENSIONS.has(ext) ? ext : "jpg";
+  return `${Date.now()}-${clean}.${finalExt}`;
+}
+
+/** Upload product photos to the public `product-images` bucket; returns URLs. */
+export async function uploadProductImages(files: File[]): Promise<string[]> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+  const urls: string[] = [];
+  for (const file of files) {
+    const path = `products/${safeFileName(file.name)}`;
+    const { error } = await supabase.storage
+      .from("product-images")
+      .upload(path, file, { cacheControl: "3600", upsert: false });
+    if (error) throw new Error(error.message);
+    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    urls.push(data.publicUrl);
+  }
+  return urls;
 }
 
 // ---------- Inventory (admin only, see product_stock in schema.sql) ----------
