@@ -27,14 +27,13 @@ export function DbGrid({
   const version = useRegistryVersion();
   const items = useMemo(() => {
     const db = dbSectionProducts(section);
-    const merged: Product[] = [...db, ...staticItems];
     const seen = new Set<string>();
-    const unique = merged.filter((p) => {
-      const key = `${p.source ?? "catalog"}-${p.id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const unique: Product[] = [];
+    for (const p of [...db, ...staticItems]) {
+      if (seen.has(p.slug)) continue; // imported products hide their static twin
+      seen.add(p.slug);
+      unique.push(p);
+    }
     return limit ? unique.slice(0, limit) : unique;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, staticItems, limit, version]);
@@ -42,7 +41,7 @@ export function DbGrid({
   return (
     <div className={gridClass}>
       {items.map((product) => (
-        <ProductCard key={`${product.source ?? "catalog"}-${product.id}`} product={product} />
+        <ProductCard key={product.slug} product={product} />
       ))}
     </div>
   );
@@ -52,13 +51,11 @@ export function DbHero({ staticPhones }: { staticPhones: Product[] }) {
   const version = useRegistryVersion();
   const phones = useMemo(() => {
     const db = dbSectionProducts("hero");
-    const merged = [...db, ...staticPhones];
     const seen = new Set<string>();
-    return merged
+    return [...db, ...staticPhones]
       .filter((p) => {
-        const key = `${p.source ?? "catalog"}-${p.id}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
+        if (seen.has(p.slug)) return false; // imported products hide their static twin
+        seen.add(p.slug);
         return true;
       })
       .filter((p) => p.image);

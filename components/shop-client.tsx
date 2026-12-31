@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { products, usedPhones, accessories, formatPrice } from "@/lib/products";
-import { useRegistryVersion, allRegistryProducts } from "@/lib/product-store";
+import { useRegistryVersion, allRegistryProducts, dedupeDbFirst } from "@/lib/product-store";
 import ProductCard from "./product-card";
 
 type SortKey = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
@@ -33,9 +33,9 @@ export default function ShopClient() {
         : viewType === "used"
           ? db.filter((p) => p.condition === "Used")
           : db.filter((p) => p.category === "phone");
-    if (viewType === "accessories") return [...dbFiltered, ...accessories];
-    if (viewType === "used") return [...dbFiltered, ...usedPhones];
-    return [...dbFiltered, ...products, ...usedPhones];
+    if (viewType === "accessories") return dedupeDbFirst([...dbFiltered, ...accessories]);
+    if (viewType === "used") return dedupeDbFirst([...dbFiltered, ...usedPhones]);
+    return dedupeDbFirst([...dbFiltered, ...products, ...usedPhones]);
   }, [viewType, registryVersion]);
 
   const viewBrands = useMemo(

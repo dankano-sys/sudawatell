@@ -186,8 +186,9 @@ create policy "admins manage product_stock"
   using (public.is_admin()) with check (public.is_admin());
 
 -- Called by the order-emails edge function with the service-role key after a
--- new order. Decrements stock per item and returns the entries that fell to
--- (or below) their threshold, plus ids that are not tracked yet.
+-- new order. Decrements the storefront stock (public.products, matched by
+-- uuid id or slug) and the product_stock row per item, returning the entries
+-- that fell to (or below) their threshold, plus ids that are not tracked yet.
 -- p_items: '[{"product_id":"p1","qty":2}, ...]'
 create or replace function public.decrement_stock(p_items jsonb)
 returns jsonb
@@ -209,6 +210,11 @@ begin
     from jsonb_array_elements(p_items) as item
   loop
     continue when itm.pid is null or itm.pid = '' or itm.qty <= 0;
+
+    -- storefront stock (no-op when the id/slug has no products row)
+    update public.products
+      set stock = greatest(stock - itm.qty, 0), updated_at = now()
+      where id::text = itm.pid or slug = itm.pid;
 
     update public.product_stock
       set stock = greatest(stock - itm.qty, 0), updated_at = now()

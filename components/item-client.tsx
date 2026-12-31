@@ -3,20 +3,42 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { catalog, formatPrice } from "@/lib/products";
-import { resolveProductBySlug, productHref } from "@/lib/product-store";
+import { resolveProductBySlug, productHref, useDbProducts, isRegistryLoaded, dedupeDbFirst } from "@/lib/product-store";
 import ProductDetail from "@/components/product-detail";
 import ProductCard from "@/components/product-card";
+import { LoadingBlock } from "@/components/order-ui";
 
 /**
  * Detail page for dashboard-managed products (static export can't create
  * new /products/<slug>/ pages at runtime, so admin products render here
- * at /item/?slug=...). Built-in catalog slugs redirect to their static page.
+ * at /item/?slug=...).
+ *
+ * Dashboard rows win: once the product registry has loaded, a slug managed
+ * in the dashboard (e.g. an imported catalog product) renders HERE with live
+ * stock and price. Only slugs that exist purely in the built-in catalog
+ * redirect to their static page.
  */
 export default function ItemClient() {
   const params = useSearchParams();
   const slug = params.get("slug") ?? "";
+  const dbProducts = useDbProducts(); // subscribes + triggers the registry load
+  const registryReady = isRegistryLoaded();
 
+  const dbProduct = slug
+    ? dbProducts.find((p) => p.slug === slug && p.active !== false)
+    : undefined;
   const staticProduct = catalog.find((p) => p.slug === slug);
+
+  if (dbProduct) {
+    return <ItemDetail product={dbProduct} />;
+  }
+
+  // Registry still loading — wait for it before deciding; redirecting now
+  // would bounce imported products to their stale static twin.
+  if (!registryReady) {
+    return <LoadingBlock />;
+  }
+
   if (staticProduct && typeof window !== "undefined") {
     window.location.replace(productHref(staticProduct));
     return (
@@ -24,9 +46,7 @@ export default function ItemClient() {
     );
   }
 
-  const product = slug ? resolveProductBySlug(slug) : undefined;
-
-  if (!product) {
+  if (!slug || !staticProduct) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-4 px-4 py-28 text-center">
         <h1 className="text-2xl font-bold">Product not found</h1>
@@ -40,9 +60,14 @@ export default function ItemClient() {
     );
   }
 
-  const related = catalog
-    .filter((p) => p.id !== product.id && p.brand === product.brand)
-    .slice(0, 3);
+  // Static-only slug, prerendering context (no window) — render nothing.
+  return <LoadingBlock />;
+}
+
+function ItemDetail({ product }: { product: NonNullable<ReturnType<typeof resolveProductBySlug>> }) {
+  const related = dedupeDbFirst(
+    catalog.filter((p) => p.slug !== product.slug && p.brand === product.brand)
+  ).slice(0, 3);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
