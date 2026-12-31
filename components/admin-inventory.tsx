@@ -6,15 +6,18 @@ import {
   getStockRows,
   saveStockRow,
   syncStockFromCatalog,
+  importCatalogProducts,
   saveDbProduct,
   deleteDbProduct,
   uploadProductImages,
   type StockRow,
   type DbProductPayload,
+  type CatalogImportResult,
 } from "@/lib/supabase";
 import {
   useDbProducts,
   refreshDbProducts,
+  dbSlugSet,
   SECTION_IDS,
 } from "@/lib/product-store";
 import { catalog, formatPrice } from "@/lib/products";
@@ -135,6 +138,10 @@ export default function AdminInventory() {
   const [savedId, setSavedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [tabError, setTabError] = useState<string | null>(null);
+
+  // ---- one-click catalog import (built-in 24 products → dashboard rows) ----
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<CatalogImportResult | null>(null);
 
   const loadStock = useCallback(async () => {
     try {
@@ -365,7 +372,38 @@ export default function AdminInventory() {
     }
   }
 
-  const trackedProducts = useMemo(() => [...catalog, ...dbProducts], [dbProducts]);
+  const trackedProducts = useMemo(() => {
+    const slugs = dbSlugSet();
+    return [...dbProducts, ...catalog.filter((p) => !slugs.has(p.slug))];
+  }, [dbProducts]);
+
+  async function importCatalog() {
+    if (
+      !confirm(
+        "Import all built-in catalog products (24) into the dashboard?\n\n" +
+          "They become fully editable here: price, photos, sections and live stock. " +
+          "Products already in the dashboard are skipped."
+      )
+    )
+      return;
+    setImporting(true);
+    setImportResult(null);
+    setTabError(null);
+    try {
+      const res = await importCatalogProducts();
+      setImportResult(res);
+      await refreshDbProducts();
+      await loadStock();
+    } catch (err) {
+      setTabError(
+        err instanceof Error
+          ? `${err.message} — if this mentions a missing table or policy, run supabase/admin-setup.sql and supabase/inventory-sync.sql in the Supabase SQL editor.`
+          : "Import failed."
+      );
+    } finally {
+      setImporting(false);
+    }
+  }
 
   return (
     <div className="mt-2 space-y-10">
@@ -386,6 +424,18 @@ export default function AdminInventory() {
                 Saved ✓
               </span>
             )}
+            {importResult && (
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-4 py-1.5 text-xs font-semibold text-emerald-300">
+                Imported {importResult.imported} · skipped {importResult.skipped} (already in dashboard)
+              </span>
+            )}
+            <button
+              onClick={importCatalog}
+              disabled={importing}
+              className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold text-soft transition hover:border-line-2 disabled:opacity-60"
+            >
+              {importing ? "Importing…" : "Import built-in catalog"}
+            </button>
             <button
               onClick={openAdd}
               className="btn-primary rounded-full px-6 py-2.5 text-sm font-semibold"
@@ -418,7 +468,8 @@ export default function AdminInventory() {
           {dbProducts.length === 0 ? (
             <p className="px-6 py-10 text-center text-sm text-muted">
               No dashboard products yet — everything on the site is the built-in catalog. Click
-              “Add product” to create your first one.
+              “Import built-in catalog” to make all 24 products editable (prices, photos, stock),
+              or “Add product” to create a brand-new one.
             </p>
           ) : (
             <div className="overflow-x-auto">
