@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { catalog } from "./products";
 
 /**
  * Supabase backend for Sudatell.
@@ -379,4 +380,97 @@ export async function syncStockFromCatalog(
       { onConflict: "product_id", ignoreDuplicates: true }
     );
   if (error) throw new Error(error.message);
+}
+
+// ---------- Catalog import (built-in 24 products → dashboard-managed) ----------
+
+export type CatalogImportResult = { imported: number; skipped: number };
+
+/**
+ * Copies the built-in catalog (lib/products.ts) into the `products` table so
+ * every phone and accessory becomes editable in the dashboard: price, photos,
+ * sections, active flag and live stock.
+ *
+ * - Safe to re-run: products whose slug already exists are skipped.
+ * - Stock: uses the order-adjusted product_stock row tracked for the built-in
+ *   id when present, otherwise the catalog default.
+ * - Tracking is re-keyed to the new product row (uuid) and the old static-id
+ *   row is retired, so low-stock alerts keep working after the import.
+ */
+export async function importCatalogProducts(): Promise<CatalogImportResult> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured");
+
+  const { data: existing, error } = await supabase.from("products").select("id, slug");
+  if (error) throw new Error(`${error.message} — run supabase/admin-setup.sql first.`);
+  const existingSlugs = new Set(
+    ((existing as { slug: string }[] | null) ?? []).map((r) => r.slug)
+  );
+
+  const tracked = await getStockRows().catch(() => [] as StockRow[]);
+
+  let imported = 0;
+  let skipped = 0;
+  for (const p of catalog) {
+    if (existingSlugs.has(p.slug)) {
+      skipped += 1;
+      continue;
+    }
+    const row = tracked.find((t) => t.product_id === p.id);
+    const sections = new Set<string>();
+    if (p.featured) sections.add("featured");
+    if (p.isNew) sections.add("new");
+    if (p.badge === "Deal" || p.oldPrice) sections.add("deal");
+    if ((p.category ?? "phone") === "accessory") sections.add("accessories");
+    if ((p.condition ?? "New") === "Used") sections.add("used");
+
+    const payload: DbProductPayload = {
+      slug: p.slug,
+      name: p.name,
+      brand: p.brand,
+      tagline: p.tagline,
+      price: p.price,
+      old_price: p.oldPrice ?? null,
+      rating: p.rating,
+      reviews: p.reviews,
+      stock: row ? row.stock : p.stock,
+      storages: p.storage,
+      colors: p.colors,
+      images: (p.images && p.images.length > 0 ? p.images : [p.image]).filter(Boolean),
+      specs: p.specs ?? null,
+      description: p.description,
+      highlights: p.highlights,
+      category: p.category ?? "phone",
+      condition: p.condition ?? "New",
+      grade: p.grade ?? null,
+      badge: p.badge ?? null,
+      sections: Array.from(sections),
+      featured: Boolean(p.featured),
+      is_new: Boolean(p.isNew),
+      active: true,
+    };
+
+    const { data, error: insErr } = await supabase
+      .from("products")
+      .insert(payload)
+      .select("id")
+      .single();
+    if (insErr) throw new Error(`${insErr.message} (while importing ${p.name})`);
+    const newId = (data as { id: string }).id;
+
+    // Keep stock tracking aligned with the new row id.
+    await supabase.from("product_stock").upsert(
+      {
+        product_id: newId,
+        stock: payload.stock,
+        low_stock_threshold: row?.low_stock_threshold ?? 5,
+      },
+      { onConflict: "product_id" }
+    );
+    if (row) await supabase.from("product_stock").delete().eq("product_id", p.id);
+
+    imported += 1;
+  }
+
+  return { imported, skipped };
 }

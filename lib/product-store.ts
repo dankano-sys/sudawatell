@@ -186,9 +186,28 @@ export function resolveProductBySlug(slug: string): Product | undefined {
   );
 }
 
-/** All buyable products: dashboard products first, then the built-in catalog. */
+/** All buyable products: dashboard products first, then the built-in catalog.
+ *  A product imported into the dashboard (same slug) hides its static twin. */
 export function allRegistryProducts(): Product[] {
-  return [...dbProducts.filter((p) => p.active !== false), ...catalog];
+  return dedupeDbFirst([...dbProducts.filter((p) => p.active !== false), ...catalog]);
+}
+
+/** Merge with dashboard-first priority: later entries whose slug is already
+ *  present are dropped, so an imported catalog product never appears twice. */
+export function dedupeDbFirst(items: Product[]): Product[] {
+  const seen = new Set<string>();
+  const out: Product[] = [];
+  for (const p of items) {
+    if (seen.has(p.slug)) continue;
+    seen.add(p.slug);
+    out.push(p);
+  }
+  return out;
+}
+
+/** Slugs currently managed in the dashboard (static twins are skipped). */
+export function dbSlugSet(): Set<string> {
+  return new Set(dbProducts.map((p) => p.slug));
 }
 
 export function dbSectionProducts(section: string): Product[] {
