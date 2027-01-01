@@ -11,6 +11,9 @@ export type Product = {
   reviews: number;
   stock: number;
   storage: string[];
+  /** Optional admin-set price per storage option (₦), keyed by the storage
+   *  label ("256GB"). Absent / 0 → automatic storage-size pricing. */
+  storagePrices?: Record<string, number>;
   colors: { name: string; hex: string }[];
   image: string;
   specs?: {

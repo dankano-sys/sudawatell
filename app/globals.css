@@ -134,6 +134,19 @@ input[type="range"] {
   accent-color: #5b7cfa;
 }
 
+/* Native <select> dropdowns: the whole site is dark, but browsers open the
+   option list with their default LIGHT color scheme — a white popup with the
+   inherited white text, i.e. unreadable. Force the dark color scheme on the
+   widget and paint the options explicitly. */
+select {
+  color-scheme: dark;
+}
+
+select option {
+  background-color: var(--color-card-2);
+  color: #f4f4f7;
+}
+
 .btn-primary {
   background: linear-gradient(120deg, #5b7cfa, #7c5bfa);
   box-shadow: 0 10px 30px -10px rgba(91, 124, 250, 0.65);
