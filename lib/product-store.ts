@@ -38,6 +38,8 @@ type DbProductRow = {
   reviews: number;
   stock: number;
   storages: string[] | null;
+  /** Optional — absent until the storage_prices migration has been run. */
+  storage_prices?: Record<string, number> | null;
   colors: { name: string; hex: string }[] | null;
   images: string[] | null;
   specs: Product["specs"] | null;
@@ -72,6 +74,10 @@ function rowToProduct(r: DbProductRow): Product {
     reviews: Number(r.reviews) || 0,
     stock: Number(r.stock) || 0,
     storage: Array.isArray(r.storages) && r.storages.length > 0 ? r.storages : ["One size"],
+    storagePrices:
+      r.storage_prices && typeof r.storage_prices === "object" && !Array.isArray(r.storage_prices)
+        ? r.storage_prices
+        : undefined,
     colors,
     image: images[0] ?? "",
     images: images.length > 0 ? images : undefined,
@@ -103,25 +109,39 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
+const PRODUCT_COLS =
+  "id, slug, name, brand, tagline, price, old_price, rating, reviews, stock, storages, storage_prices, colors, images, specs, description, highlights, category, condition, grade, badge, sections, featured, is_new, active";
+const PRODUCT_COLS_BASE = PRODUCT_COLS.replace(" storage_prices,", "");
+
 async function load(): Promise<void> {
   const supabase = getSupabase();
   if (!supabase) {
     loadedOnce = true;
     return;
   }
-  const { data, error } = await supabase
+  const first = await supabase
     .from("products")
-    .select(
-      "id, slug, name, brand, tagline, price, old_price, rating, reviews, stock, storages, colors, images, specs, description, highlights, category, condition, grade, badge, sections, featured, is_new, active"
-    )
+    .select(PRODUCT_COLS)
     .order("created_at", { ascending: false });
+  let data = (first.data as unknown as DbProductRow[] | null) ?? null;
+  let error: { message: string } | null = first.error;
+  if (error && /storage_prices/i.test(error.message)) {
+    // storage_prices migration not run yet — load without it (automatic
+    // storage pricing applies) instead of losing the dashboard products.
+    const retry = await supabase
+      .from("products")
+      .select(PRODUCT_COLS_BASE)
+      .order("created_at", { ascending: false });
+    data = (retry.data as unknown as DbProductRow[] | null) ?? null;
+    error = retry.error;
+  }
   if (error) {
     // Table missing (admin-setup.sql not run yet) — stay on the static catalog.
     console.warn("product registry: could not load products:", error.message);
     loadedOnce = true;
     return;
   }
-  dbProducts = ((data as unknown as DbProductRow[]) ?? []).map(rowToProduct);
+  dbProducts = (data ?? []).map(rowToProduct);
   loadedOnce = true;
   emit();
 }
@@ -211,21 +231,13 @@ export function dbSlugSet(): Set<string> {
 }
 
 export function dbSectionProducts(section: string): Product[] {
-  const rows = dbProducts.filter((p) => {
+  // Sections are explicit tags set in the admin inventory. The hero carousel
+  // rotates ONLY phones tagged "hero" — a "featured" tag no longer leaks a
+  // product into the hero (toggle "Hero carousel (homepage top)" instead).
+  return dbProducts.filter((p) => {
     if (p.active === false || !Array.isArray(p.sections)) return false;
-    // The hero carousel shows products explicitly tagged "hero" first, then
-    // dashboard products flagged Featured (mirrors the built-in catalog,
-    // where the hero rotates the featured phones). Toggling either flag in
-    // the admin inventory adds/removes a phone from the hero.
-    if (section === "hero") return p.sections.includes("hero") || p.featured;
     return p.sections.includes(section);
   });
-  if (section !== "hero") return rows;
-  // Explicit "hero" tag wins the first carousel slots, featured-only follow.
-  return [
-    ...rows.filter((p) => (p.sections ?? []).includes("hero")),
-    ...rows.filter((p) => !(p.sections ?? []).includes("hero")),
-  ];
 }
 
 /** Dashboard products only (for the admin inventory list). */
