@@ -25,6 +25,7 @@ create table if not exists public.products (
   reviews     integer not null default 0 check (reviews >= 0),
   stock       integer not null default 0 check (stock >= 0),
   storages    jsonb not null default '["One size"]'::jsonb,
+  storage_prices jsonb,                                   -- {"256GB":1050000,...} admin-set prices; null = auto
   colors      jsonb not null default '[{"name":"Black","hex":"#2c2c2e"}]'::jsonb,
   images      jsonb not null default '[]'::jsonb,          -- array of URLs, first = main photo
   specs       jsonb,                                       -- {display,chip,camera,battery,os,weight}
@@ -43,6 +44,9 @@ create table if not exists public.products (
 );
 
 create index if not exists products_active_idx on public.products (active, created_at desc);
+
+-- Migration for databases created before storage_prices existed (safe to re-run).
+alter table public.products add column if not exists storage_prices jsonb;
 
 alter table public.products enable row level security;
 

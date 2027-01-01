@@ -1,6 +1,5 @@
 // LIVE E2E: hero 404 fix on https://dankano-sys.github.io/sudawatell/
 // Read-only + localStorage cart only — nothing is written to Supabase.
-// Run directly: node scripts/test-hero-fix-live.mjs
 import { chromium } from "playwright";
 
 const BASE = "https://dankano-sys.github.io/sudawatell";
@@ -21,13 +20,32 @@ try {
   await page.waitForSelector('[aria-label="Show Kalkulata"]', { timeout: 30000 });
   check("live hero shows dashboard product 'Kalkulata'", true);
 
+  // Hero rotates ONLY hero-tagged phones: the hero-tagged dashboard product
+  // (kalkulata → /item/) plus the five hero-tagged catalog phones (/products/).
+  const heroNames = await page
+    .locator(".floaty [aria-label^='Show ']")
+    .evaluateAll((els) => els.map((e) => (e.getAttribute("aria-label") || "").replace(/^Show /, "")));
+  const staticHeroes = ["iPhone 16 Pro Max", "iPhone 16", "Galaxy S25 Ultra", "Pixel 9 Pro", "Xiaomi 15"];
+  check(
+    "live: five hero-tagged catalog phones rotate in the hero",
+    staticHeroes.every((n) => heroNames.includes(n)),
+    heroNames.join(" | ")
+  );
+  check(
+    "live: featured-only phones no longer leak into the hero",
+    !heroNames.includes("OnePlus 13"),
+    "OnePlus 13 absent"
+  );
+
   const hrefs = await page
-    .locator("a", { hasText: "View details" })
+    .locator(".floaty a", { hasText: "View details" })
     .evaluateAll((as) => as.map((a) => a.getAttribute("href")));
   const kalk = hrefs.find((h) => h && h.includes("kalkulata"));
   check("Kalkulata hero link → /item/?slug=kalkulata", kalk === `${P}/item/?slug=kalkulata`, kalk || "missing");
   const itemLinks = hrefs.filter((h) => h && h.includes("/item/?slug="));
-  check("all hero 'View details' links are /item/ links", itemLinks.length >= 6, `${itemLinks.length} links`);
+  const staticLinks = hrefs.filter((h) => h && h.includes("/products/"));
+  check("only the hero-tagged dashboard product is an /item/ link", itemLinks.length === 1, `${itemLinks.length} /item/ links`);
+  check("hero-tagged catalog phones link to static pages", staticLinks.length >= 5, `${staticLinks.length} /products/ links`);
 
   await page.hover(".floaty", { force: true }).catch(() => {});
   await page.click('[aria-label="Show Kalkulata"]', { force: true });

@@ -3,7 +3,6 @@
 // the dashboard product "Kalkulata" must open at /item/?slug=kalkulata,
 // static catalog phones must still open their /products/<slug>/ pages,
 // and a dashboard product must survive the /cart page.
-// Run: node scripts/serve-out.mjs &  then  node scripts/test-hero-fix.mjs
 import { chromium } from "playwright";
 
 const BASE = "http://127.0.0.1:3100";
@@ -25,13 +24,32 @@ try {
   await page.waitForSelector('[aria-label="Show Kalkulata"]', { timeout: 25000 });
   check("hero shows dashboard product 'Kalkulata' (dot nav present)", true);
 
+  // Hero rotates ONLY hero-tagged phones: the hero-tagged dashboard product
+  // (kalkulata → /item/) plus the five hero-tagged catalog phones (/products/).
+  const heroNames = await page
+    .locator(".floaty [aria-label^='Show ']")
+    .evaluateAll((els) => els.map((e) => (e.getAttribute("aria-label") || "").replace(/^Show /, "")));
+  const staticHeroes = ["iPhone 16 Pro Max", "iPhone 16", "Galaxy S25 Ultra", "Pixel 9 Pro", "Xiaomi 15"];
+  check(
+    "five hero-tagged catalog phones rotate in the hero",
+    staticHeroes.every((n) => heroNames.includes(n)),
+    heroNames.join(" | ")
+  );
+  check(
+    "featured-only phones no longer leak into the hero",
+    !heroNames.includes("OnePlus 13"),
+    "OnePlus 13 absent"
+  );
+
   const hrefs = await page
-    .locator("a", { hasText: "View details" })
+    .locator(".floaty a", { hasText: "View details" })
     .evaluateAll((as) => as.map((a) => a.getAttribute("href")));
   const kalkHref = hrefs.find((h) => h && h.includes("kalkulata"));
   check("Kalkulata hero link points to /item/?slug=kalkulata", kalkHref === "/item/?slug=kalkulata", kalkHref || "missing");
   const itemLinks = hrefs.filter((h) => h && h.startsWith("/item/?slug="));
-  check("featured catalog twins in hero are DB-driven (/item/ links)", itemLinks.length >= 5, `${itemLinks.length} /item/ hero links`);
+  const staticLinks = hrefs.filter((h) => h && h.startsWith("/products/"));
+  check("only the hero-tagged dashboard product is an /item/ link", itemLinks.length === 1, `${itemLinks.length} /item/ hero links`);
+  check("hero-tagged catalog phones link to their static pages", staticLinks.length >= 5, `${staticLinks.length} /products/ hero links`);
   check("no hero link points to a non-existent static page", hrefs.every((h) => h && (h.startsWith("/item/?slug=") || h.startsWith("/products/"))), "ok");
 
   // ---------- 2. clicking the dashboard hero product does not 404 ----------
