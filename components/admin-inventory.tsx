@@ -41,6 +41,8 @@ type Draft = {
   reviews: string;
   stock: string;
   storages: string;
+  /** Raw input value per storage label ("" = automatic pricing). */
+  storagePrices: Record<string, string>;
   colors: { name: string; hex: string }[];
   images: string[];
   description: string;
@@ -65,6 +67,7 @@ function emptyDraft(): Draft {
     reviews: "0",
     stock: "10",
     storages: "128GB, 256GB",
+    storagePrices: {},
     colors: [{ name: "Black", hex: "#2c2c2e" }],
     images: [],
     description: "",
@@ -91,6 +94,9 @@ function productToDraft(p: Product): Draft {
     reviews: String(p.reviews),
     stock: String(p.stock),
     storages: p.storage.join(", "),
+    storagePrices: Object.fromEntries(
+      Object.entries(p.storagePrices ?? {}).map(([k, v]) => [k, String(v)])
+    ),
     colors: p.colors.map((c) => ({ ...c })),
     images: p.images && p.images.length > 0 ? [...p.images] : p.image ? [p.image] : [],
     description: p.description,
@@ -220,6 +226,14 @@ export default function AdminInventory() {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    // Manual per-storage prices (blank = automatic storage-size pricing).
+    const storagePrices: Record<string, number> = {};
+    for (const s of storages) {
+      const raw = draft.storagePrices[s]?.trim();
+      if (!raw) continue;
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 0) storagePrices[s] = Math.round(n);
+    }
     const colors = draft.colors
       .filter((c) => c.name.trim())
       .map((c) => ({ name: c.name.trim(), hex: c.hex || "#2c2c2e" }));
@@ -236,6 +250,9 @@ export default function AdminInventory() {
       reviews: Math.max(0, Math.floor(Number(draft.reviews) || 0)),
       stock: Math.max(0, Math.floor(Number(draft.stock) || 0)),
       storages: storages.length > 0 ? storages : ["One size"],
+      // undefined (not null) → omitted from the request, so product saves keep
+      // working even before the storage_prices migration has been run.
+      storage_prices: Object.keys(storagePrices).length > 0 ? storagePrices : undefined,
       colors: colors.length > 0 ? colors : [{ name: "Black", hex: "#2c2c2e" }],
       images: draft.images,
       specs: hasSpecs ? { ...draft.specs } : null,
@@ -277,7 +294,9 @@ export default function AdminInventory() {
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} — if this says "relation products does not exist", run supabase/admin-setup.sql first.`
+          ? /storage_prices/i.test(err.message)
+            ? `${err.message} — run supabase/admin-setup.sql in the Supabase SQL editor first (it adds the storage_prices column).`
+            : `${err.message} — if this says "relation products does not exist", run supabase/admin-setup.sql first.`
           : "Failed to save the product."
       );
     } finally {
@@ -323,6 +342,8 @@ export default function AdminInventory() {
       reviews: p.reviews,
       stock: p.stock,
       storages: p.storage,
+      storage_prices:
+        p.storagePrices && Object.keys(p.storagePrices).length > 0 ? p.storagePrices : undefined,
       colors: p.colors,
       images: p.images ?? (p.image ? [p.image] : []),
       specs: p.specs ?? null,
@@ -415,7 +436,7 @@ export default function AdminInventory() {
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted">
               Add new phones and accessories with photos, prices and where they appear — hero
               carousel, featured this week, deals, new arrivals, accessories or used phones.
-              Changes go live on the site immediately. Phones tagged <span className="text-accent">Featured</span> also rotate in the homepage hero carousel.
+              Changes go live on the site immediately. Only phones tagged <span className="text-accent">Hero carousel</span> appear in the homepage hero carousel.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -513,13 +534,9 @@ export default function AdminInventory() {
                       <td className="px-5 py-3">
                         <div className="flex flex-wrap gap-1">
                           {(() => {
-                            // Mirror the storefront: featured phones rotate in
-                            // the hero carousel even without an explicit hero tag.
-                            const rows = p.sections ?? [];
-                            const shown =
-                              p.featured && !rows.includes("hero")
-                                ? ["hero", ...rows]
-                                : rows;
+                            // Show exactly what is tagged — the hero only
+                            // rotates phones explicitly tagged "hero".
+                            const shown = p.sections ?? [];
                             if (shown.length === 0) {
                               return <span className="text-xs text-muted">Shop only</span>;
                             }
@@ -803,6 +820,39 @@ function ProductForm({
           <span className={labelTxt}>Storage options (comma-separated)</span>
           <input value={draft.storages} onChange={(e) => set("storages", e.target.value)} className={inputCls} placeholder="128GB, 256GB, 512GB" />
         </label>
+        {draft.storages
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean).length > 0 && (
+          <div className="sm:col-span-2">
+            <p className={labelTxt}>Storage prices (₦) — optional</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              {draft.storages
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .map((s) => (
+                  <label key={s} className="block">
+                    <span className="text-xs text-muted">{s}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draft.storagePrices[s] ?? ""}
+                      onChange={(e) =>
+                        set("storagePrices", { ...draft.storagePrices, [s]: e.target.value })
+                      }
+                      placeholder="Auto"
+                      className={inputCls}
+                    />
+                  </label>
+                ))}
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              Leave a price blank to keep the automatic storage pricing, or type an exact price to
+              override that option (applies to the product page, cart and checkout).
+            </p>
+          </div>
+        )}
       </div>
 
       {/* --- colors --- */}
