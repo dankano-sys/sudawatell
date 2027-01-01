@@ -39,6 +39,7 @@ export const products: Product[] = [
       "Four studio-quality microphones for spatial audio",
     ],
     featured: true,
+    sections: ["hero"],
     isNew: true,
   },
   {
@@ -79,6 +80,7 @@ export const products: Product[] = [
       "USB-C fast charging, 50% in 30 minutes",
     ],
     featured: true,
+    sections: ["hero"],
     isNew: true,
   },
   {
@@ -152,6 +154,7 @@ export const products: Product[] = [
       "Titanium frame and Gorilla Armor 2",
     ],
     featured: true,
+    sections: ["hero"],
     isNew: true,
   },
   {
@@ -267,6 +270,7 @@ export const products: Product[] = [
       "Magic Editor, Add Me and Best Take",
     ],
     featured: true,
+    sections: ["hero"],
   },
   {
     id: "p8",
@@ -341,6 +345,7 @@ export const products: Product[] = [
       "90W wired and 50W wireless charging",
     ],
     featured: true,
+    sections: ["hero"],
     isNew: true,
   },
   {
@@ -841,8 +846,12 @@ const storageDeltas: Record<string, number> = {
   "1TB": 600000,
 };
 
-/** Price for a specific storage variant. The first option is the base price. */
+/** Price for a specific storage variant. An admin-set manual price
+ *  (product.storagePrices) always wins; otherwise the first option is the
+ *  base price and the other sizes add the standard storage delta. */
 export function storagePrice(product: Product, storage: string): number {
+  const manual = product.storagePrices?.[storage];
+  if (manual != null && Number(manual) > 0) return Number(manual);
   const base = storageDeltas[product.storage[0]] ?? 0;
   const picked = storageDeltas[storage] ?? base;
   return product.price + (picked - base);
