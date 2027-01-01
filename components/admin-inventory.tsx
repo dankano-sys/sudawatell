@@ -415,7 +415,7 @@ export default function AdminInventory() {
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted">
               Add new phones and accessories with photos, prices and where they appear — hero
               carousel, featured this week, deals, new arrivals, accessories or used phones.
-              Changes go live on the site immediately.
+              Changes go live on the site immediately. Phones tagged <span className="text-accent">Featured</span> also rotate in the homepage hero carousel.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -512,18 +512,30 @@ export default function AdminInventory() {
                       <td className="px-5 py-3 text-muted">{p.stock}</td>
                       <td className="px-5 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {(p.sections ?? []).length === 0 ? (
-                            <span className="text-xs text-muted">Shop only</span>
-                          ) : (
-                            (p.sections ?? []).map((s) => (
+                          {(() => {
+                            // Mirror the storefront: featured phones rotate in
+                            // the hero carousel even without an explicit hero tag.
+                            const rows = p.sections ?? [];
+                            const shown =
+                              p.featured && !rows.includes("hero")
+                                ? ["hero", ...rows]
+                                : rows;
+                            if (shown.length === 0) {
+                              return <span className="text-xs text-muted">Shop only</span>;
+                            }
+                            return shown.map((s) => (
                               <span
                                 key={s}
-                                className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent"
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                  s === "hero"
+                                    ? "bg-mint/10 text-mint"
+                                    : "bg-accent/10 text-accent"
+                                }`}
                               >
                                 {s}
                               </span>
-                            ))
-                          )}
+                            ));
+                          })()}
                         </div>
                       </td>
                       <td className="px-5 py-3">
