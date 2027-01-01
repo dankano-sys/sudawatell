@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Product } from "@/lib/types";
 import { formatPrice } from "@/lib/products";
+import { productHref } from "@/lib/product-store";
 import { asset } from "@/lib/paths";
 
 export default function HeroShowcase({ phones }: { phones: Product[] }) {
@@ -46,7 +47,7 @@ export default function HeroShowcase({ phones }: { phones: Product[] }) {
                   <div className="text-right">
                     <p className="text-lg font-bold text-gradient">{formatPrice(phone.price)}</p>
                     <Link
-                      href={`/products/${phone.slug}`}
+                      href={productHref(phone)}
                       className="text-xs font-medium text-accent hover:underline"
                     >
                       View details →

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useCart } from "@/components/cart-context";
-import { getProductById, storagePrice, formatPrice } from "@/lib/products";
+import { storagePrice, formatPrice } from "@/lib/products";
+import { resolveProductById, productHref } from "@/lib/product-store";
 import { asset } from "@/lib/paths";
 
 export default function CartPage() {
@@ -24,7 +25,7 @@ export default function CartPage() {
     return (
       <div className="mx-auto flex max-w-7xl flex-col items-center gap-5 px-4 py-32 text-center sm:px-6">
         <div className="grid h-20 w-20 place-items-center rounded-full border border-line bg-white/[0.03]">
-          <svg className="h-9 w-9 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+          <svg className="h-9 w-9 text-muted" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z" />
           </svg>
         </div>
@@ -50,12 +51,12 @@ export default function CartPage() {
         <div>
           <ul className="divide-y divide-line border-y border-line">
             {items.map((item, index) => {
-              const product = getProductById(item.productId);
+              const product = resolveProductById(item.productId);
               if (!product) return null;
               const unit = storagePrice(product, item.storage);
               return (
                 <li key={`${item.productId}-${item.storage}-${item.color}`} className="flex gap-5 py-6">
-                  <Link href={`/products/${product.slug}`} className="shrink-0">
+                  <Link href={productHref(product)} className="shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={asset(product.image)}
@@ -68,7 +69,7 @@ export default function CartPage() {
                       <div>
                         <p className="text-xs uppercase tracking-widest text-muted">{product.brand}</p>
                         <Link
-                          href={`/products/${product.slug}`}
+                          href={productHref(product)}
                           className="mt-0.5 block font-semibold hover:text-accent"
                         >
                           {product.name}

@@ -211,9 +211,21 @@ export function dbSlugSet(): Set<string> {
 }
 
 export function dbSectionProducts(section: string): Product[] {
-  return dbProducts.filter(
-    (p) => p.active !== false && Array.isArray(p.sections) && p.sections.includes(section)
-  );
+  const rows = dbProducts.filter((p) => {
+    if (p.active === false || !Array.isArray(p.sections)) return false;
+    // The hero carousel shows products explicitly tagged "hero" first, then
+    // dashboard products flagged Featured (mirrors the built-in catalog,
+    // where the hero rotates the featured phones). Toggling either flag in
+    // the admin inventory adds/removes a phone from the hero.
+    if (section === "hero") return p.sections.includes("hero") || p.featured;
+    return p.sections.includes(section);
+  });
+  if (section !== "hero") return rows;
+  // Explicit "hero" tag wins the first carousel slots, featured-only follow.
+  return [
+    ...rows.filter((p) => (p.sections ?? []).includes("hero")),
+    ...rows.filter((p) => !(p.sections ?? []).includes("hero")),
+  ];
 }
 
 /** Dashboard products only (for the admin inventory list). */
