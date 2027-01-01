@@ -268,6 +268,9 @@ export type DbProductPayload = {
   reviews: number;
   stock: number;
   storages: string[];
+  /** Omitted when empty — so saves keep working before the storage_prices
+   *  migration has been run (only manual prices need the column). */
+  storage_prices?: Record<string, number> | null;
   colors: { name: string; hex: string }[];
   images: string[];
   specs: Record<string, string> | null;
@@ -418,6 +421,7 @@ export async function importCatalogProducts(): Promise<CatalogImportResult> {
     }
     const row = tracked.find((t) => t.product_id === p.id);
     const sections = new Set<string>();
+    if (p.sections?.includes("hero")) sections.add("hero");
     if (p.featured) sections.add("featured");
     if (p.isNew) sections.add("new");
     if (p.badge === "Deal" || p.oldPrice) sections.add("deal");
