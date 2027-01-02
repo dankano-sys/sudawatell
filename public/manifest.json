@@ -1,0 +1,27 @@
+{
+  "name": "Sudatell — Unlocked phones, delivered fast",
+  "short_name": "Sudatell",
+  "description": "Shop the latest unlocked smartphones, certified used phones and accessories. Fast free shipping, 30-day returns and a 1-year warranty.",
+  "id": "/sudawatell/",
+  "start_url": "/sudawatell/",
+  "scope": "/sudawatell/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06060a",
+  "theme_color": "#06060a",
+  "categories": ["shopping"],
+  "icons": [
+    {
+      "src": "/sudawatell/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/sudawatell/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
